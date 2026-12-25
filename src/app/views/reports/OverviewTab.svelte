@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { BalanceReport, PeriodicReport, StatementReport } from '$lib/contracts/engine';
+  import type { PeriodicReport, StatementReport } from '$lib/contracts/engine';
   import { EngineCallError } from '$lib/engine/client';
   import { accountQuery } from '$lib/engine/args';
   import { app } from '../../state/app.svelte';
@@ -16,7 +16,7 @@
 
   let worth = $state.raw<PeriodicReport | null>(null);
   let flows = $state.raw<StatementReport | null>(null);
-  let breakdown = $state.raw<BalanceReport | null>(null);
+  let breakdown = $state.raw<PeriodicReport | null>(null);
   let error = $state.raw<EngineCallError | null>(null);
   /** Drill-down path below the expense root, e.g. ['food']. */
   let path = $state<string[]>([]);
@@ -55,19 +55,20 @@
     return () => (on = false);
   });
 
-  // Breakdown: children of the current drill prefix, for the whole period or the latest column.
+  // Breakdown: children of the current drill prefix, for the whole period or the latest column. It is added up
+  // from the same columns as money in and out: each is valued at its own end, so the two totals agree.
   $effect(() => {
     const engine = app.view;
     const c = commodity;
     const p = prefix;
     const last = bdScope === 'last' ? flows?.columns[flows.columns.length - 1] : undefined;
-    const period = last ? { begin: last.begin, end: last.end } : f.range;
+    const period = { ...(last ? { begin: last.begin, end: last.end } : f.range), interval: f.chartInterval };
     const base = { query: [accountQuery(p)], filters: [f.words], period, valueIn: c, ...(f.forecast ? { forecast: true } : {}) };
     const by = bdBy;
     if (!engine || !c) return;
     let on = true;
     engine
-      .balance(by === 'payee' ? { ...base, pivot: 'payee' } : { ...base, depth: p.split(':').length + 1 })
+      .periodicBalance(by === 'payee' ? { ...base, pivot: 'payee' } : { ...base, depth: p.split(':').length + 1 })
       .then((r) => {
         if (!on) return;
         breakdown = r;
@@ -94,13 +95,13 @@
 
   const items = $derived.by(() => {
     if (!breakdown) return [];
-    if (shown.by === 'payee') return breakdown.rows.map((r) => ({ name: r.account, label: r.account || '(no payee)', value: numberIn(r.amount, commodity) }));
+    if (shown.by === 'payee') return breakdown.rows.map((r) => ({ name: r.account, label: r.account || '(no payee)', value: numberIn(r.total, commodity) }));
     const at = shown.prefix;
     return breakdown.rows
       .filter((r) => r.account === at || r.account.startsWith(at + ':'))
-      .map((r) => ({ name: r.account, label: r.account === at ? `${at.split(':').pop()} itself` : r.account.slice(at.length + 1), value: numberIn(r.amount, commodity) }));
+      .map((r) => ({ name: r.account, label: r.account === at ? `${at.split(':').pop()} itself` : r.account.slice(at.length + 1), value: numberIn(r.total, commodity) }));
   });
-  const bdTotal = $derived(breakdown ? numberIn(breakdown.total, commodity) : 0);
+  const bdTotal = $derived(breakdown ? numberIn(breakdown.totals.total, commodity) : 0);
   function pick(name: string) {
     if (name !== prefix && app.accounts.some((a) => a.name.startsWith(name + ':'))) path = name.slice(expenseRoot.length + 1).split(':');
     else router.go('account', name);
@@ -120,6 +121,8 @@
   const totalExpense = $derived(expenseVals.reduce((a, b) => a + b, 0));
   const kept = $derived(totalIncome - totalExpense);
   const hidden = $derived(worth ? otherCommodities(worth.totals.amounts, commodity) : []);
+  const noAccounts = $derived(!!app.book && !!worth && !hidden.length && worthSeries.every((v) => v === 0));
+  const bookName = $derived(app.book === 'other' ? app.vault?.books?.other : app.vault?.books?.name);
   const intervalWord = $derived({ daily: 'day', weekly: 'week', monthly: 'month', quarterly: 'quarter', yearly: 'year' }[f.chartInterval]);
   const periodWords = $derived(f.preset === 'custom' ? 'These dates' : rangeLabel(f.preset));
   const prefixSymbol = $derived(commodity.length === 1 ? commodity : '');
@@ -147,7 +150,12 @@
 <div class="page">
   <div class="col">
   <section class="worth" aria-labelledby="nw-h">
-    <h2 id="nw-h" class="muted">Net worth</h2>
+    <h2 id="nw-h" class="muted">{noAccounts ? 'Kept' : 'Net worth'}</h2>
+    {#if noAccounts}
+    <!-- A set of books made only of income and spending: "net worth $0" would mislead. -->
+    <p class="hero num" class:neg={kept < 0}>{flows ? fmt0(kept) : '…'}</p>
+    <p class="sub">{periodWords}. {bookName} has income and spending but no accounts of its own, so it has no net worth.</p>
+    {:else}
     <p class="hero num">{worth ? fmt0(netWorth) : '…'}</p>
     <p class="sub num">
       {#if since}<strong class:pos={grown > 0} class:neg={netWorth < 0 && grown < 0}>{grown < 0 ? 'Down' : 'Up'} {fmt0(Math.abs(grown))}</strong> since {day(since)}{:else}&nbsp;{/if}{#if until > todayISO() && (app.stats?.lastDate ?? '') > todayISO()}. Counts entries dated up to {day(until)}{/if}
@@ -159,6 +167,7 @@
       <p class="small muted">In {commodity}. No price is known for {hidden.join(', ')}, so {hidden.length === 1 ? 'it is' : 'they are'} not in this figure. <a href={href('reports', 'prices')}>Add a price</a></p>
     {:else if app.commodities.length > 1}
       <p class="small muted">At market value in {commodity}{settings.v.valuation === 'cost' || settings.v.valuation === 'gain' ? ', whatever Amounts is set to' : ''}.</p>
+    {/if}
     {/if}
   </section>
 

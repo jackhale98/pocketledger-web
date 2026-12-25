@@ -275,3 +275,56 @@ test('every listed check is one hledger knows', async ({ page }) => {
   await expect(items.filter({ hasText: 'Accounts are declared' })).toContainText('Passed');
   await expect(items.filter({ hasText: 'Exchange rates are written down' })).toContainText('Passed');
 });
+
+test('repeating a payee copies what was written, not the lines a rule added', async ({ page }) => {
+  await openFiles(page, { 'main.journal': '= expenses:hosting\n    assets:tax pot   *0.2\n    assets:checking   *-0.2\n\n2026-12-01 * Hosting Co\n    expenses:hosting   $50\n    assets:checking\n' });
+  await newEntry(page).click();
+  const d = page.getByRole('dialog', { name: 'New transaction' });
+  await d.getByRole('combobox', { name: 'Description' }).fill('Hosting');
+  await page.getByRole('option', { name: 'Hosting Co' }).click();
+  await expect(d.getByRole('combobox', { name: /^Account/ })).toHaveCount(2);
+  await d.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(d).toBeHidden();
+  expect(await source(page, 'main.journal')).not.toMatch(/\n\s+assets:tax pot +\$/);
+});
+
+test('filters and order reach the whole of a large journal, not only the part on screen', async ({ page }) => {
+  let big = '';
+  for (let i = 0; i < 1500; i++) {
+    const day = new Date(Date.UTC(2023, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+    big += `${day} ${i === 40 ? '! Old and pending' : `* Entry ${i}`}\n    expenses:food   $${(i % 50) + 1}\n    assets:checking\n\n`;
+  }
+  await openFiles(page, { 'main.journal': big });
+  await expect(rows(page).first()).toContainText('Entry 1499');
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await page.getByLabel('Status').selectOption({ label: 'Pending' });
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('Old and pending');
+  await page.getByLabel('Status').selectOption({ label: 'Any' });
+  await page.getByLabel('Order').selectOption({ label: 'Oldest first' });
+  await expect(rows(page).first()).toContainText('Entry 0');
+});
+
+test('money out and where it went add up to the same, whatever prices did', async ({ page }) => {
+  await openFiles(page, {
+    'main.journal':
+      'P 2026-01-01 EUR $1.00\nP 2026-03-01 EUR $2.00\n\n2026-01-01 * Opening\n    assets:checking   $1000\n    assets:savings   $2000\n    equity:opening\n\n2026-01-10 * Hotel\n    expenses:travel   100 EUR\n    assets:euro\n\n2026-03-05 * Shop\n    expenses:food   $50\n    assets:checking\n',
+  });
+  await go(page, 'reports');
+  await expect(page.getByRole('row', { name: /Money out/ })).toContainText('$150');
+  await expect(page.locator('main p.total')).toHaveText(/Total\s*\$150/);
+});
+
+test('one side of the books: its own totals, and no "net worth $0" when it has no accounts', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'reports');
+  await expect(page.getByRole('heading', { name: 'Net worth', exact: true })).toBeVisible();
+  await page.getByLabel('Books').selectOption({ label: 'Freelance' });
+  await expect(page.getByText('no accounts of its own')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Net worth', exact: true })).toBeHidden();
+  await expect(page.getByRole('row', { name: /Money in/ })).toContainText('$4,100');
+  await page.getByLabel('Books').selectOption({ label: 'Personal' });
+  await expect(page.getByRole('heading', { name: 'Net worth', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: /Money in/ })).not.toContainText('$4,100');
+  await noAxeViolations(page);
+});
