@@ -342,7 +342,7 @@
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; padding-bottom: 6px; }
   .end { margin-left: auto; }
   .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; align-items: end; padding: 6px 0 14px; max-width: 44rem; }
-  .check { display: flex; align-items: center; gap: 10px; min-height: var(--tap); font-size: var(--fs-s); }
+  .check { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: var(--tap); font-size: var(--fs-s); }
   .month {
     position: sticky; top: calc(54px + var(--safe-t)); z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px;
     padding: 8px 0 6px; background: var(--bg); border-bottom: 1.5px solid var(--rule); font-size: var(--fs-xs);

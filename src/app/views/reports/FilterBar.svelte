@@ -47,7 +47,7 @@
         </select>
       </label>
     {/if}
-    {#if valuation}<ValueIn />{/if}
+    {#if valuation}<ValueIn stacked />{/if}
     {#if forecast}<label class="check"><input type="checkbox" bind:checked={f.forecast} onchange={() => f.save()} /> Include entries expected from recurring rules</label>{/if}
   </div>
 {/if}

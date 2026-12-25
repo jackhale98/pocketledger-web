@@ -331,6 +331,7 @@
   .note { font-size: var(--fs-s); margin-bottom: 8px; }
   .bar { display: flex; align-items: center; gap: 4px 18px; margin: 2px 0 10px; flex-wrap: wrap; }
   .bar h2 { flex: 1 1 12rem; font-size: var(--fs-s); overflow-wrap: anywhere; }
+  @media (max-width: 560px) { .bar h2 { flex-basis: 100%; } .bar > .btn:last-child { margin-left: auto; } }
   .code { overflow: auto; max-height: calc(100dvh - 200px); border-top: 1.5px solid var(--rule); border-bottom: 1px solid var(--border); }
   table { border-collapse: collapse; font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.6; width: 100%; }
   .ln { color: var(--text-3); text-align: right; padding: 0 10px 0 0; user-select: none; position: sticky; left: 0; background: var(--bg); width: 1%; }

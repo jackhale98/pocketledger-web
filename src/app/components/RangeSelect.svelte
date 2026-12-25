@@ -53,6 +53,7 @@
     background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 6px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 0 center / 6px 6px no-repeat;
   }
   option { background: var(--bg); color: var(--text); }
-  .dates { order: 9; flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 10px; max-width: 26rem; padding: 4px 0 8px; }
+  .dates { order: 9; flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; max-width: 26rem; padding: 6px 0 8px; }
+  .dates label { display: grid; gap: 5px; min-width: 0; }
   .dates span { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
 </style>

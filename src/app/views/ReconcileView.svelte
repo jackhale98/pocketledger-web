@@ -251,6 +251,7 @@
   .tools { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 12px 0 8px; }
   .tools h2 { flex: 1 1 auto; font-size: var(--fs); }
   .search { width: auto; flex: 0 1 10rem; min-height: 38px; padding: 6px 10px; }
+  .tools + .sm { padding-bottom: 12px; }
   ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
   li { display: flex; align-items: flex-start; border-bottom: 1px solid var(--border); }
   li label { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; padding: 10px 0; cursor: pointer; }

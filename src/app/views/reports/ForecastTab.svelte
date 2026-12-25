@@ -705,17 +705,18 @@
   code { font-family: var(--mono); font-size: 0.92em; }
 
   /* Sheet form */
-  .mode { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .mode { display: flex; gap: 6px 20px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
   .target { margin-left: auto; min-width: 0; font-size: var(--fs-xs); }
   .target select { min-height: 34px; padding: 4px 8px; font-size: var(--fs-s); max-width: 220px; }
-  .form { display: grid; gap: 14px; }
+  .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  legend { margin-bottom: 6px; }
-  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  legend { margin-bottom: 2px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .presets ~ .input { margin-top: 8px; }
   .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .period { margin-top: -6px; overflow-wrap: anywhere; }
   .postings-form { display: grid; gap: 10px; }
-  .phead { display: grid; grid-template-columns: 1fr 1fr; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+  .phead { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 36px; gap: 8px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
   .posting { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 8px; align-items: start; }
   .pamount { display: grid; grid-template-columns: auto minmax(0, 1fr) 64px; gap: 4px; }
   .sign { width: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: none; font-weight: 600; }
@@ -723,7 +724,9 @@
   .rm { width: 36px; height: var(--tap); }
   .balance { display: flex; gap: 8px; align-items: center; font-size: var(--fs-s); min-height: 28px; flex-wrap: wrap; }
   textarea { font-size: var(--fs-s); line-height: 1.5; }
+  .postings-form > .btn { justify-self: start; padding-inline: 0; }
   @media (max-width: 560px) {
+    .phead { display: none; }
     .posting { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: 10px; border-bottom: 1px dashed var(--border); }
     .posting .pamount { grid-column: 1 / 2; }
     .posting :global(.ac) { grid-column: 1 / 2; }

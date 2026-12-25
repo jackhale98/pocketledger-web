@@ -96,6 +96,54 @@ test('small screens and large text still fit', async ({ page }) => {
   }
 });
 
+test('fields that share a row line up', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDemo(page);
+  // Every field stays inside its own label's column, and neighbours are the same height. iOS ignores the size of
+  // a date field drawn its own way, which no test browser reproduces, so check that ours never are.
+  const check = async (what: string, dates: number) => {
+    const found = await page.evaluate(() => {
+      const shown = [...document.querySelectorAll<HTMLElement>('.field .input, .dates .input, .since .input, .stacked .input')].filter((e) => e.offsetParent && e.tagName !== 'TEXTAREA');
+      const box = (e: Element) => e.getBoundingClientRect();
+      const problems: string[] = [];
+      for (const e of shown) {
+        const name = `${e.closest('label, .field, .one')?.textContent?.trim().slice(0, 20)}`;
+        if (box(e).right > box(e.closest('label, .field, .one') ?? e.parentElement!).right + 0.5) problems.push(`${name} sticks out`);
+        for (const o of shown) {
+          if (o === e || Math.abs(box(o).bottom - box(e).bottom) > 8) continue;
+          if (Math.abs(box(o).height - box(e).height) > 0.5 || Math.abs(box(o).top - box(e).top) > 0.5) problems.push(`${name} is out of line`);
+          if (box(e).left < box(o).left && box(e).right > box(o).left) problems.push(`${name} overlaps its neighbour`);
+        }
+      }
+      const dates = [...document.querySelectorAll<HTMLElement>('input[type=date], input[type=month]')].filter((e) => e.offsetParent);
+      for (const d of dates) if (getComputedStyle(d).appearance !== 'none' || getComputedStyle(d).boxSizing !== 'border-box') problems.push('a date field is drawn by the browser');
+      return { problems, dates: dates.length };
+    });
+    expect(found, what).toEqual({ problems: [], dates });
+  };
+  await page.getByLabel('Dates').first().selectOption('custom');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await check('transaction filters', 2);
+  await page.getByRole('button', { name: 'New transaction' }).locator('visible=true').first().click();
+  const sheet = page.getByRole('dialog', { name: 'New transaction' });
+  await sheet.getByRole('button', { name: 'Add a note, code or second date' }).click();
+  await check('entry form', 4);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await go(page, 'statements');
+  await settled(page);
+  await page.getByRole('button', { name: 'Options' }).click();
+  await check('statement options', 0);
+  await go(page, 'reconcile?account=assets:checking');
+  await expect(page.getByLabel('Statement date')).toBeVisible();
+  await check('reconcile', 1);
+  await go(page, 'budget');
+  await settled(page);
+  await page.getByLabel(/Carry over/).check();
+  await expect(page.locator('input[type=month]')).toBeVisible();
+  await check('budget', 1);
+});
+
 test('reports follow a change at once', async ({ page }) => {
   await openDemo(page);
   await go(page, 'accounts');

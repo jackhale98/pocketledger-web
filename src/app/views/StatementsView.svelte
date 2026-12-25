@@ -90,7 +90,7 @@
     <label class="field"><span>Detail</span>
       <select class="input" bind:value={depth}>{#each [1, 2, 3, 4, 99] as d (d)}<option value={d}>{d === 1 ? 'Totals only' : d === 99 ? 'Every account' : `${d} levels`}</option>{/each}</select>
     </label>
-    <ValueIn />
+    <ValueIn stacked />
   </div>
 {/if}
 
