@@ -27,7 +27,9 @@ async function bench(label: string, text: string) {
     },
   };
   const e = new HledgerEngine(backend);
-  const snap = makeSnapshot({ 'main.journal': text }, 'main.journal');
+  // hledger 2 rejects example.hledger's sales unless it ignores lots.
+  const conf: Record<string, string> = label === 'example' ? { 'hledger.conf': '--ignore-lots\n' } : {};
+  const snap = makeSnapshot({ 'main.journal': text, ...conf }, 'main.journal');
   const step = async (name: string, fn: () => Promise<unknown>) => {
     const before = runs.length;
     const t = performance.now();
@@ -61,7 +63,7 @@ async function bench(label: string, text: string) {
   await step('register checking (12 months, -H)', () => e.register('assets:checking', { period: { begin: '2025-01-01' }, accumulation: 'historical' }));
   await step('search "coffee" (expr query)', () => e.transactions({ query: ['expr:desc:coffee or acct:coffee or note:coffee or code:coffee'] }));
   await step('print acct:dining', () => e.transactions({ query: ['acct:dining'] }));
-  const snap2 = makeSnapshot({ 'main.journal': text + '\n2025-12-31 Saved\n    expenses:coffee  $3\n    assets:cash\n' }, 'main.journal');
+  const snap2 = makeSnapshot({ 'main.journal': text + '\n2025-12-31 Saved\n    expenses:coffee  $3\n    assets:cash\n', ...conf }, 'main.journal');
   await step('SAVE: load+window+payees+accts+comm', async () => {
     const r = await e.load(snap2);
     const b = r.ok ? windowStart(r.stats, WINDOW_TXNS) : null;

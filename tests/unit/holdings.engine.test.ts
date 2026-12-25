@@ -1,6 +1,6 @@
-// Holdings against real hledger (WASM): every number must equal what native hledger 1.52.4 prints
+// Holdings against real hledger (WASM): every number must equal what native hledger 2.0.2 prints
 // for the same report (cost = -B, value = -X $, gain = --gain -X $). Expected values below were
-// taken from /home/user/dl/native/hledger -O json on the same files.
+// taken from the native binary's -O json on the same files.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -83,7 +83,7 @@ describe.skipIf(!hasWasm)('holdings with hledger', () => {
   it('returns per account come from hledger roi', async () => {
     const e = await engine();
     const r = await fetchReturns(e, ['assets:brokerage', 'assets:ira'], '$');
-    expect(r.get('assets:ira')).toMatchObject({ irr: '38.46%', pnl: '$47.86', valueEnd: '$1,097.86' });
+    expect(r.get('assets:ira')).toMatchObject({ irr: '38.49%', pnl: '$47.86', valueEnd: '$1,097.86' });
     expect(r.get('assets:brokerage')).toMatchObject({ irr: '-7.69%', pnl: '$-58.50' });
   });
 

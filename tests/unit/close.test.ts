@@ -42,7 +42,7 @@ const SAMPLE = `2026-12-31 closing balances  ; clopen:
 
 describe('close planning', () => {
   it('builds hledger close arguments', () => {
-    expect(closeArgs('migrate', 2026)).toEqual(['close', '--migrate', '-e', '2027-01-01']);
+    expect(closeArgs('migrate', 2026)).toEqual(['close', '--migrate', '--lots', '-e', '2027-01-01']);
     expect(closeArgs('retain', 2026, { showCosts: true })).toEqual(['close', '--retain', '-e', '2027-01-01', '--show-costs']);
   });
 

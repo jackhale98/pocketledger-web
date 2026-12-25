@@ -1,0 +1,50 @@
+; Lot tracking and capital gains (hledger 2): VTI is tracked FIFO, VXUS by average cost.
+commodity $1,000.00
+commodity 1.000 VTI   ; lots: FIFO
+commodity 1.000 VXUS  ; lots: AVERAGE
+
+account assets:cash            ; type: C
+account assets:brokerage       ; type: A
+account income:dividends       ; type: R
+account income:capital gains   ; type: G
+account expenses:fees          ; type: X
+account equity:opening         ; type: E
+
+P 2026-01-01 VTI $100.00
+P 2026-01-01 VXUS $50.00
+P 2026-06-30 VTI $130.00
+P 2026-06-30 VXUS $64.00
+
+2026-01-01 opening
+    assets:cash                 $10,000.00
+    equity:opening
+
+2026-01-05 buy
+    assets:brokerage            10 VTI @ $100.00
+    assets:cash
+
+2026-02-02 buy VXUS
+    assets:brokerage            10 VXUS @ $50.00
+    assets:cash
+
+2026-03-05 buy more
+    assets:brokerage            5 VTI {$110.00}
+    assets:cash                 $-550.00
+
+2026-03-09 buy more VXUS
+    assets:brokerage            10 VXUS @ $60.00
+    assets:cash
+
+2026-04-01 dividend
+    assets:cash                 $12.50
+    income:dividends
+
+2026-06-01 sell some VTI
+    assets:brokerage            -12 VTI @ $125.00
+    expenses:fees               $1.00
+    assets:cash                 $1,499.00
+    income:capital gains
+
+2026-06-15 sell some VXUS
+    assets:brokerage            -5 VXUS @ $62.00
+    assets:cash                 $310.00

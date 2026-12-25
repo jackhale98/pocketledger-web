@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { fixture, hasWasm, makeEngine, snapshot } from '../helpers/engine';
 import { formatAmount, fromMantissa, sumMixed } from '../../src/lib/engine/decimal';
@@ -135,7 +136,8 @@ describe.skipIf(!hasWasm)('HledgerEngine', () => {
     expect(reg.length).toBeGreaterThan(0);
     expect(reg[0]!.txnIndex).toBeGreaterThan(0);
     const v = await e.version();
-    expect(v.hledger).toBe('1.52.4');
+    // The app labels the engine with wasm.lock's version: the module must be that one.
+    expect(v.hledger).toBe(/^hledger_version = "(.*)"$/m.exec(readFileSync('engine/wasm.lock', 'utf8'))![1]);
   });
 
   it('previews CSV with rules', async () => {

@@ -18,9 +18,14 @@ import { apply, parsePostingLine } from './writer';
 
 export type CloseMode = 'migrate' | 'retain';
 
-/** The hledger arguments that print the closing entries for `year` (the balances at the end of that year). */
+/**
+ * The hledger arguments that print the closing entries for `year` (the balances at the end of that year).
+ * `--lots` carries investment lots into the new year; without it, hledger 2 rejects the opening
+ * entry of a lot-tracked commodity when the new year's file is read on its own. It changes
+ * nothing for journals that don't track lots.
+ */
 export function closeArgs(mode: CloseMode, year: number, opts: { showCosts?: boolean } = {}): string[] {
-  return ['close', mode === 'migrate' ? '--migrate' : '--retain', '-e', `${year + 1}-01-01`, ...(opts.showCosts ? ['--show-costs'] : [])];
+  return ['close', ...(mode === 'migrate' ? ['--migrate', '--lots'] : ['--retain']), '-e', `${year + 1}-01-01`, ...(opts.showCosts ? ['--show-costs'] : [])];
 }
 
 export interface CloseEntry {

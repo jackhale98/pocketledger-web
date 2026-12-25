@@ -12,7 +12,7 @@ import type { Patch, TxnDraft } from '../../src/lib/contracts/writer';
 import { apply, draftFromTxn, planAdd, planDelete, planEdit } from '../../src/lib/journal/writer';
 import { loadVaults, scanTxns, snap, variantVault, type Vault } from './helpers';
 
-const HLEDGER = process.env.HLEDGER_BIN ?? '/home/user/dl/native/hledger';
+const HLEDGER = process.env.HLEDGER_BIN ?? '/home/user/dl/native2/hledger';
 const available = (() => {
   try {
     accessSync(HLEDGER, constants.X_OK);
