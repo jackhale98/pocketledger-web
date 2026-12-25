@@ -41,6 +41,11 @@ export type Period = { begin?: string; end?: string; interval?: Interval };
 export interface QueryOpts {
   /** hledger query terms, e.g. ["expenses", "date:2026"]. Each element is one argv word. */
   query?: string[];
+  /**
+   * More queries that must ALSO match. hledger ORs repeated `acct:`/`desc:` terms, so
+   * adding a filter to `query` could widen a report; these always narrow it.
+   */
+  filters?: string[][];
   period?: Period;
   /** Commodity for -X (convert to). */
   valueIn?: string;
@@ -210,8 +215,15 @@ export interface BudgetReport {
   totals: { cells: BudgetCell[]; total: BudgetCell; average: BudgetCell };
 }
 
-/** hledger account types: Asset, Liability, Equity, Revenue, Expense, Cash, Conversion. */
-export type AccountType = 'A' | 'L' | 'E' | 'R' | 'X' | 'C' | 'V';
+/**
+ * hledger account types: Asset, Liability, Equity, Revenue, Expense, and their subtypes
+ * Cash (of A), Conversion, Unrealised gain and iMbalance (of E), and Gain (of R).
+ * hledger infers G, U and M from account names since 2.0: an account that was R or E
+ * under hledger 1 (income:capital gains, equity:unrealised gain) can now be one of these.
+ */
+export type AccountType = 'A' | 'L' | 'E' | 'R' | 'X' | 'C' | 'V' | 'G' | 'U' | 'M';
+/** The main type a subtype belongs to, as hledger's `type:` query treats it. */
+export const MAIN_TYPE: Record<AccountType, 'A' | 'L' | 'E' | 'R' | 'X'> = { A: 'A', C: 'A', L: 'L', E: 'E', V: 'E', U: 'E', M: 'E', R: 'R', G: 'R', X: 'X' };
 
 export interface AccountInfo {
   name: string;
@@ -238,6 +250,8 @@ export interface JournalStats {
 
 export interface CsvPreview {
   txns: Txn[];
+  /** Each transaction as `hledger print` writes it (costs, balance assertions, comments and all), in the same order. */
+  texts: string[];
   errors: EngineError[];
 }
 

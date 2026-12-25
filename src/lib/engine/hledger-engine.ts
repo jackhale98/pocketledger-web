@@ -166,8 +166,10 @@ export class HledgerEngine implements Engine {
   }
 
   async register(account: string, opts: QueryOpts = {}): Promise<RegisterRow[]> {
-    const q = account ? [accountQuery(account)] : [];
-    return decodeRegister(await this.json<HRegisterRow[]>(['register', ...q, ...queryArgs(opts)]));
+    // `opts.query` narrows the account's postings; as a plain extra term an `acct:` in it would add accounts.
+    const { query = [], filters = [], ...rest } = opts;
+    const args = account ? { ...rest, query: [accountQuery(account)], filters: [query, ...filters] } : opts;
+    return decodeRegister(await this.json<HRegisterRow[]>(['register', ...queryArgs(args)]));
   }
 
   async balance(opts: QueryOpts & { tree?: boolean } = {}): Promise<BalanceReport> {
@@ -238,12 +240,14 @@ export class HledgerEngine implements Engine {
     const files = { ...this.snapshot.files, ...extraFiles };
     const previous = this.snapshot;
     this.backend.mount(files);
-    const pending = this.backend.run(['-f', `${VAULT_ROOT}/${csvPath}`, '--no-conf', '--rules', `${VAULT_ROOT}/${rulesPath}`, 'print', '-O', 'json']);
+    const print = ['-f', `${VAULT_ROOT}/${csvPath}`, '--no-conf', '--rules', `${VAULT_ROOT}/${rulesPath}`, 'print'];
+    const pending = Promise.all([this.backend.run([...print, '-O', 'json']), this.backend.run(print)]);
     this.backend.mount(previous.files);
-    const r = await pending;
-    if (r.code !== 0) return { txns: [], errors: decodeErrors(r.stderr, toVault, 'parse') };
+    const [r, t] = await pending;
+    if (r.code !== 0) return { txns: [], texts: [], errors: decodeErrors(r.stderr, toVault, 'parse') };
     const txns = parseHledgerJson<HTxn[]>(r.stdout).map((h) => decodeTxn(h, toVault));
-    return { txns, errors: [] };
+    const texts = t.stdout.replace(/\r\n/g, '\n').split(/\n[ \t]*\n/).map((x) => x.replace(/^\n+|\s+$/g, '')).filter(Boolean);
+    return { txns, texts: texts.length === txns.length ? texts : [], errors: [] };
   }
 
   async raw(args: string[]): Promise<RawResult> {

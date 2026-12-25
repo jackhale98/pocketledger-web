@@ -18,9 +18,12 @@ import { apply, parsePostingLine } from './writer';
 
 export type CloseMode = 'migrate' | 'retain';
 
-/** The hledger arguments that print the closing entries for `year` (the balances at the end of that year). */
-export function closeArgs(mode: CloseMode, year: number, opts: { showCosts?: boolean } = {}): string[] {
-  return ['close', mode === 'migrate' ? '--migrate' : '--retain', '-e', `${year + 1}-01-01`, ...(opts.showCosts ? ['--show-costs'] : [])];
+/**
+ * The hledger arguments that print the closing entries for `year` (the balances at the end of that year).
+ * `start` is the day a year begins, MM-DD: a tax year from 04-06 named 2025 ends on 5 April 2026.
+ */
+export function closeArgs(mode: CloseMode, year: number, opts: { showCosts?: boolean; start?: string } = {}): string[] {
+  return ['close', mode === 'migrate' ? '--migrate' : '--retain', '-e', `${year + 1}-${opts.start ?? '01-01'}`, ...(opts.showCosts ? ['--show-costs'] : [])];
 }
 
 export interface CloseEntry {
@@ -54,15 +57,16 @@ export function parseCloseOutput(stdout: string): CloseEntry[] {
 }
 
 /** Entries an earlier close of `year` left behind, found among `txns` (dated in the year or on the next year's first day). */
-export function priorCloseEntries(found: Txn[], mode: CloseMode, year: number): Txn[] {
+export function priorCloseEntries(found: Txn[], mode: CloseMode, year: number, start = '01-01'): Txn[] {
   const txns = [...new Map(found.map((t) => [t.index, t])).values()];
-  const inYear = (t: Txn) => t.date.startsWith(`${year}-`);
+  const next = `${year + 1}-${start}`;
+  const inYear = (t: Txn) => t.date >= `${year}-${start}` && t.date < next;
   const hasTag = (t: Txn, name: string) => t.tags.some(([k]) => k === name);
   const desc = (t: Txn) => t.description.trim().toLowerCase();
   if (mode === 'retain') return txns.filter((t) => inYear(t) && (desc(t) === 'retain earnings' || hasTag(t, 'retain')));
   return txns.filter((t) => {
     const opening = desc(t) === 'opening balances';
-    if (t.date === `${year + 1}-01-01`) return opening || hasTag(t, 'clopen');
+    if (t.date === next) return opening || hasTag(t, 'clopen');
     return inYear(t) && (desc(t) === 'closing balances' || (hasTag(t, 'clopen') && !opening));
   });
 }
@@ -112,7 +116,7 @@ export function globToRegExp(glob: string): RegExp {
 }
 
 /** Resolve `a/b/../c` and `./x` segments. */
-function normalizePath(p: string): string {
+export function normalizePath(p: string): string {
   const out: string[] = [];
   for (const part of p.split('/')) {
     if (part === '' || part === '.') continue;
@@ -188,7 +192,7 @@ export function planInclude(files: Record<string, string>, rootFile: string, old
   return { file: rootFile, beforeLine: lines.length + 1, text: `${blankBefore ? '' : '\n'}include ${rel}` };
 }
 
-function relativePath(fromDir: string, to: string): string {
+export function relativePath(fromDir: string, to: string): string {
   const a = fromDir.split('/').filter(Boolean);
   const b = to.split('/');
   let i = 0;

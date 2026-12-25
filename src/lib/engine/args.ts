@@ -24,8 +24,44 @@ export function queryArgs(opts: QueryOpts = {}): string[] {
   if (opts.empty) a.push('-E');
   if (opts.accumulation === 'cumulative') a.push('--cumulative');
   if (opts.accumulation === 'historical') a.push('--historical');
-  if (opts.query?.length) a.push(...opts.query.filter((q) => q.trim() !== ''));
+  a.push(...allOf([opts.query ?? [], ...(opts.filters ?? [])]));
   return a;
+}
+
+/** One hledger query term as part of a boolean (`expr:`) query. */
+function boolTerm(term: string): string {
+  let t = term.trim();
+  let not = '';
+  if (/^not:/i.test(t)) {
+    not = 'not ';
+    t = t.slice(4);
+  }
+  const m = /^(date2?|desc|payee|note|acct|amt|code|cur|status|real|depth|tag|type|expr|any|all):([\s\S]*)$/i.exec(t);
+  const [kind, value] = m ? [m[1]!.toLowerCase(), m[2]!] : ['acct', t];
+  if (kind === 'expr') return `${not}(${value})`;
+  if (kind === 'any' || kind === 'all') return `${not}${kind}:(${value})`;
+  const q = value.includes('"') ? "'" : '"';
+  return `${not}${kind}:${/^[\w.:/<>=*!^$|-]*$/.test(value) ? value : `${q}${value}${q}`}`;
+}
+
+/** hledger's own rule for a space-separated query: account, description and status terms are OR'd within their kind, everything else is AND'd. */
+function boolQuery(terms: string[]): string {
+  const kinds = new Map<string, string[]>();
+  const all: string[] = [];
+  for (const t of terms) {
+    const kind = /^not:/i.test(t) ? '' : /^(acct|desc|payee|note|status|type):/i.test(t) ? t.slice(0, t.indexOf(':')).toLowerCase() : /^[a-z0-9]+:/i.test(t) && /^(date2?|amt|code|cur|real|depth|tag|expr|any|all):/i.test(t) ? '' : 'acct';
+    const group = ['payee', 'note'].includes(kind) ? '' : kind;
+    if (group) kinds.set(group, [...(kinds.get(group) ?? []), boolTerm(t)]);
+    else all.push(boolTerm(t));
+  }
+  return [...[...kinds.values()].map((g) => (g.length > 1 ? `(${g.join(' OR ')})` : g[0]!)), ...all].join(' AND ');
+}
+
+/** Combine whole queries so a posting must match every one of them. */
+export function allOf(queries: string[][]): string[] {
+  const used = queries.map((q) => q.filter((t) => t.trim() !== '')).filter((q) => q.length);
+  if (used.length <= 1) return used[0] ?? [];
+  return [`expr:${used.map((q) => `(${boolQuery(q)})`).join(' AND ')}`];
 }
 
 /** Split a raw hledger query string into argv words, honouring quotes ("a b", 'a b'). */

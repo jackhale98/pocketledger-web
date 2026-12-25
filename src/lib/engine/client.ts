@@ -56,7 +56,16 @@ export function createEngineClient(opts: EngineClientOptions): EngineClient {
       const id = nextId++;
       pending.set(id, { resolve, reject });
       const req: Request = { type: 'call', id, method, args };
-      worker.postMessage(req);
+      try {
+        worker.postMessage(req);
+      } catch (e) {
+        // Svelte's reactive arrays and objects can't be cloned to a worker: send plain copies.
+        if ((e as DOMException).name !== 'DataCloneError') {
+          pending.delete(id);
+          throw e;
+        }
+        worker.postMessage({ ...req, args: JSON.parse(JSON.stringify(args)) as unknown[] });
+      }
     });
 
   const methods: EngineMethod[] = [

@@ -29,20 +29,37 @@ export interface PricePoint {
   in: string;
 }
 
+/** How a commodity writes decimals, when it is known. */
+export type MarkOf = (commodity: string) => '.' | ',' | undefined;
+
+/**
+ * An amount as hledger prints it ("$1,080.50", "-1.080,50 EUR"), as an exact quantity and commodity.
+ * "1.125" could be a fraction or a thousand: `markOf` settles it, and without it a lone mark is a decimal one.
+ */
+export function parsePrinted(text: string, markOf?: MarkOf): { quantity: string; commodity: string } {
+  const quoted = /"([^"]*)"/.exec(text)?.[1];
+  const rest = text.replace(/"[^"]*"/, ' ');
+  const num = /\d(?:[\d.,'\s\u00a0\u202f]*\d)?/.exec(rest)?.[0] ?? '0';
+  const commodity = quoted ?? rest.replace(num, '').replace(/[-+\s.,]/g, '');
+  const marks = num.match(/[.,]/g) ?? [];
+  const last = marks[marks.length - 1];
+  const mark = markOf?.(commodity) ?? (marks.length === 1 || new Set(marks).size > 1 ? last : undefined);
+  const at = mark ? num.lastIndexOf(mark) : -1;
+  const digits = (s: string) => s.replace(/\D/g, '');
+  const whole = digits(at < 0 ? num : num.slice(0, at)) || '0';
+  const fraction = at < 0 ? '' : digits(num.slice(at + 1));
+  return { quantity: `${/-/.test(rest) ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`, commodity };
+}
+
 /** `hledger prices` lines: `P 2026-05-01 EUR $1.08`. */
-export function decodePrices(stdout: string): PricePoint[] {
+export function decodePrices(stdout: string, markOf?: MarkOf): PricePoint[] {
   const out: PricePoint[] = [];
   for (const line of stdout.split(/\r?\n/)) {
     const m = /^P\s+(\d{4}-\d\d-\d\d)\s+("[^"]+"|\S+)\s+(.+?)\s*$/.exec(line);
     if (!m) continue;
     const price = m[3]!;
-    const num = /-?[\d.,]*\d/.exec(price)?.[0] ?? '0';
-    const inC = price.replace(num, '').replace(/"/g, '').trim();
-    // hledger prints prices in the commodity's display style; normalise the number.
-    const lastSep = Math.max(num.lastIndexOf('.'), num.lastIndexOf(','));
-    const decimals = lastSep >= 0 && num.length - lastSep - 1 !== 3 ? num[lastSep] : null;
-    const canon = decimals ? num.split(decimals).map((p, i) => (i === 0 ? p.replace(/[.,]/g, '') : p)).join('.') : num.replace(/[.,]/g, '');
-    out.push({ date: m[1]!, commodity: m[2]!.replace(/"/g, ''), price, quantity: canon, in: inC });
+    const { quantity, commodity } = parsePrinted(price, markOf);
+    out.push({ date: m[1]!, commodity: m[2]!.replace(/"/g, ''), price, quantity, in: commodity });
   }
   return out;
 }
