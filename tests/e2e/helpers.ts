@@ -24,6 +24,8 @@ export async function settled(page: Page) {
 }
 
 export async function noAxeViolations(page: Page, scope?: string) {
+  // Colours are judged as they end up, not halfway through a fade.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
   let axe = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).exclude('#pl-loader');
   if (scope) axe = axe.include(scope);
   const { violations } = await axe.analyze();

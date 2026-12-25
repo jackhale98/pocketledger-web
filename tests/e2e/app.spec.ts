@@ -103,7 +103,8 @@ test('fields that share a row line up', async ({ page }) => {
   // a date field drawn its own way, which no test browser reproduces, so check that ours never are.
   const check = async (what: string, dates: number) => {
     const found = await page.evaluate(() => {
-      const shown = [...document.querySelectorAll<HTMLElement>('.field .input, .dates .input, .since .input, .stacked .input')].filter((e) => e.offsetParent && e.tagName !== 'TEXTAREA');
+      const root = document.querySelector('dialog[open]') ?? document; // not the page behind a sheet
+      const shown = [...root.querySelectorAll<HTMLElement>('.field .input, .dates .input, .since .input, .stacked .input')].filter((e) => e.offsetParent && e.tagName !== 'TEXTAREA');
       const box = (e: Element) => e.getBoundingClientRect();
       const problems: string[] = [];
       for (const e of shown) {
@@ -111,11 +112,11 @@ test('fields that share a row line up', async ({ page }) => {
         if (box(e).right > box(e.closest('label, .field, .one') ?? e.parentElement!).right + 0.5) problems.push(`${name} sticks out`);
         for (const o of shown) {
           if (o === e || Math.abs(box(o).bottom - box(e).bottom) > 8) continue;
-          if (Math.abs(box(o).height - box(e).height) > 0.5 || Math.abs(box(o).top - box(e).top) > 0.5) problems.push(`${name} is out of line`);
+          if (Math.abs(box(o).height - box(e).height) > 0.5 || Math.abs(box(o).top - box(e).top) > 0.5) problems.push(`${name} is out of line: ${box(e).height} high at ${box(e).top}, ${box(o).height} at ${box(o).top}`);
           if (box(e).left < box(o).left && box(e).right > box(o).left) problems.push(`${name} overlaps its neighbour`);
         }
       }
-      const dates = [...document.querySelectorAll<HTMLElement>('input[type=date], input[type=month]')].filter((e) => e.offsetParent);
+      const dates = [...root.querySelectorAll<HTMLElement>('input[type=date], input[type=month]')].filter((e) => e.offsetParent);
       for (const d of dates) if (getComputedStyle(d).appearance !== 'none' || getComputedStyle(d).boxSizing !== 'border-box') problems.push('a date field is drawn by the browser');
       return { problems, dates: dates.length };
     });
@@ -127,7 +128,15 @@ test('fields that share a row line up', async ({ page }) => {
   await page.getByRole('button', { name: 'New transaction' }).locator('visible=true').first().click();
   const sheet = page.getByRole('dialog', { name: 'New transaction' });
   await sheet.getByRole('button', { name: 'Add a note, code or second date' }).click();
-  await check('entry form', 4);
+  await check('entry form', 2);
+  // The sheet keeps its width: nothing in it scrolls sideways, and no field is small enough for iOS to zoom in on.
+  await sheet.getByRole('button', { name: 'Price' }).first().click();
+  const width = await sheet.evaluate((d, touch) => {
+    const body = d.querySelector('.body')!;
+    body.scrollLeft = 50;
+    return { moved: body.scrollLeft, over: body.scrollWidth - body.clientWidth, small: touch ? [...d.querySelectorAll('input, select, textarea')].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).length : 0 };
+  }, test.info().project.name.startsWith('mobile'));
+  expect(width).toEqual({ moved: 0, over: 0, small: 0 });
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
   await go(page, 'statements');

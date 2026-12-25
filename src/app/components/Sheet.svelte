@@ -103,7 +103,8 @@
   }
   .body {
     padding: 4px var(--gutter) 18px;
-    overflow: auto;
+    /* Up and down only: nothing in a sheet may push it sideways. */
+    overflow: hidden auto;
     overscroll-behavior: contain;
     display: grid;
     grid-template-columns: minmax(0, 1fr);

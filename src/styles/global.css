@@ -212,11 +212,17 @@ legend { padding: 0; }
    stick out and stand taller than their neighbours, with centred text (WebKit bug 301648). Only `appearance: none`
    turns that off; without a height for the value an empty field would then collapse (bug 198959). */
 input[type='date'], input[type='month'], input[type='search'] { -webkit-appearance: none; appearance: none; }
+/* An exact height: browsers pad the parts inside a date field differently. */
+input[type='date'].input, input[type='month'].input { height: max(var(--tap), 1.4em + 20px); padding-block: 0; }
 .input::-webkit-date-and-time-value { margin: 0; min-height: 1.4em; text-align: start; }
 .input::placeholder { color: var(--text-3); opacity: 1; }
 .input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .input[aria-invalid='true'] { border-color: var(--neg); }
 textarea.input { min-height: 120px; font-family: var(--mono); font-size: var(--fs-s); line-height: 1.5; }
+/* iOS zooms the page in when a field with text under 16px is tapped, and leaves it zoomed. */
+@media (pointer: coarse) { input, select, textarea { font-size: max(1rem, 16px) !important; } }
+/* The page behind an open sheet stays put. */
+html:has(dialog[open]) { overflow: hidden; }
 input[type='checkbox'], input[type='radio'] { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
 
 /* A ruled section: a line above, content flush with the page. */
