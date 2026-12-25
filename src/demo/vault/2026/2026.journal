@@ -36,6 +36,10 @@
     expenses:utilities                        $99.12
     assets:checking
 
+2026-05-06 * Pixel Tools | Licence
+    expenses:freelance:software               $24.00
+    liabilities:credit card
+
 2026-05-08 * Bean There | Coffee
     expenses:coffee                            $5.01
     assets:cash
@@ -148,6 +152,10 @@
     expenses:coffee                            $4.77
     assets:cash
 
+2026-06-06 * Pixel Tools | Licence
+    expenses:freelance:software               $24.00
+    liabilities:credit card
+
 2026-06-07 * Bean There | Coffee
     expenses:coffee                            $5.94
     assets:cash
@@ -195,6 +203,10 @@
 2026-06-17 * Bean There | Coffee
     expenses:coffee                            $3.77
     assets:cash
+
+2026-06-19 * Studio Norte | Website work
+    assets:checking                          $850.00
+    income:freelance:design
 
 2026-06-20 * Credit card payment
     liabilities:credit card                  $666.54
@@ -255,6 +267,10 @@
 2026-07-05 * City Power | Electricity
     expenses:utilities                        $77.35
     assets:checking
+
+2026-07-06 * Pixel Tools | Licence
+    expenses:freelance:software               $24.00
+    liabilities:credit card
 
 2026-07-07 * Noodle House | Dinner
     expenses:dining                           $32.49
@@ -323,6 +339,10 @@
 2026-07-19 * Metro Card | Transit pass
     expenses:transport                        $95.00
     assets:checking
+
+2026-07-19 * Studio Norte | Website work
+    assets:checking                          $600.00
+    income:freelance:design
 
 2026-07-20 * Credit card payment
     liabilities:credit card                  $606.70
@@ -396,6 +416,10 @@
     expenses:coffee                            $3.78
     assets:cash
 
+2026-08-06 * Pixel Tools | Licence
+    expenses:freelance:software               $24.00
+    liabilities:credit card
+
 2026-08-07 * Metro Card | Transit pass
     expenses:transport                        $95.00
     assets:checking
@@ -448,9 +472,17 @@
     expenses:coffee                            $4.19
     assets:cash
 
+2026-08-18 * Regional Rail | To Studio Norte
+    expenses:freelance:travel                 $38.50
+    liabilities:credit card
+
 2026-08-19 * Bean There | Coffee
     expenses:coffee                            $4.36
     assets:cash
+
+2026-08-19 * Studio Norte | Website work
+    assets:checking                        $1,100.00
+    income:freelance:design
 
 2026-08-20 * Credit card payment
     liabilities:credit card                  $693.06
@@ -508,6 +540,10 @@
     expenses:coffee                            $5.84
     assets:cash
 
+2026-09-06 * Pixel Tools | Licence
+    expenses:freelance:software               $24.00
+    liabilities:credit card
+
 2026-09-07 * Thai Basil | Dinner
     expenses:dining                           $29.52
     liabilities:credit card
@@ -556,6 +592,11 @@
     expenses:groceries                        $97.02
     liabilities:credit card
 
+2026-09-17 * Brokerage | Sell VTI
+    assets:brokerage                  -3 VTI @ $281.40
+    assets:checking                          $844.20
+    income:gains
+
 2026-09-19 * Bean There | Coffee
     expenses:coffee                            $5.66
     assets:cash
@@ -563,6 +604,10 @@
 2026-09-19 * Bean There | Coffee
     expenses:coffee                            $4.73
     assets:cash
+
+2026-09-19 * Studio Norte | Website work
+    assets:checking                          $600.00
+    income:freelance:design
 
 2026-09-20 * Credit card payment
     liabilities:credit card                  $730.25
@@ -640,6 +685,10 @@
     expenses:coffee                            $5.62
     assets:cash
 
+2026-10-06 * Pixel Tools | Licence
+    expenses:freelance:software               $24.00
+    liabilities:credit card
+
 2026-10-09 * Fiber Net | Internet
     expenses:utilities                        $60.00
     assets:checking
@@ -683,6 +732,10 @@
 2026-10-19 * Bean There | Coffee
     expenses:coffee                            $3.89
     assets:cash
+
+2026-10-19 * Studio Norte | Website work
+    assets:checking                          $950.00
+    income:freelance:design
 
 2026-10-20 * Credit card payment
     liabilities:credit card                  $516.28

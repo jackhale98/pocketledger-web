@@ -1,8 +1,9 @@
 ; Account declarations with hledger account types.
 commodity $1,000.00
 commodity 1.000,00 EUR
-commodity 1.000 VTI
-commodity 1.000 BND
+; lots: has hledger follow each purchase, so a sale shows its real gain
+commodity 1.000 VTI               ; lots:
+commodity 1.000 BND               ; lots:
 
 account assets                    ; type: A
 account assets:checking           ; type: C
@@ -13,10 +14,13 @@ account assets:euro cash          ; type: C
 account liabilities               ; type: L
 account liabilities:credit card   ; type: L
 account equity                    ; type: E
+account equity:opening balances
 account income                    ; type: R
 account income:salary
 account income:interest
 account income:dividends
+account income:gains              ; type: G
+account income:freelance:design
 account expenses                  ; type: X
 account expenses:rent
 account expenses:groceries
@@ -28,3 +32,5 @@ account expenses:subscriptions
 account expenses:travel
 account expenses:health
 account expenses:gifts
+account expenses:freelance:software
+account expenses:freelance:travel

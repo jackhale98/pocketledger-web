@@ -101,7 +101,7 @@
   {#if later}<p class="muted small">With later-dated entries: <Money value={rows![rows!.length - 1]!.balance} /></p>{/if}
   <div class="actions">
     <a class="chip" href="{href('reconcile')}?account={encodeURIComponent(account)}">Reconcile</a>
-    <button class="chip" type="button" onclick={() => exportCsv(['register', accountQuery(account)], valuationOpts(), `register-${account.replace(/[^\w]+/g, '-')}`)}>Export CSV</button>
+    <button class="chip" type="button" onclick={() => exportCsv(['register', '-E', accountQuery(account)], valuationOpts(), `register-${account.replace(/[^\w]+/g, '-')}`)}>Export CSV</button>
     <button class="chip" type="button" onclick={() => (renaming = true)} disabled={app.readOnly}>Rename</button>
     <ValueIn />
   </div>

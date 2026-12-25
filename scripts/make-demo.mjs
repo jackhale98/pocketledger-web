@@ -32,8 +32,9 @@ writeFileSync(
   `; Account declarations with hledger account types.
 commodity $1,000.00
 commodity 1.000,00 EUR
-commodity 1.000 VTI
-commodity 1.000 BND
+; lots: has hledger follow each purchase, so a sale shows its real gain
+commodity 1.000 VTI               ; lots:
+commodity 1.000 BND               ; lots:
 
 account assets                    ; type: A
 account assets:checking           ; type: C
@@ -44,10 +45,13 @@ account assets:euro cash          ; type: C
 account liabilities               ; type: L
 account liabilities:credit card   ; type: L
 account equity                    ; type: E
+account equity:opening balances
 account income                    ; type: R
 account income:salary
 account income:interest
 account income:dividends
+account income:gains              ; type: G
+account income:freelance:design
 account expenses                  ; type: X
 account expenses:rent
 account expenses:groceries
@@ -59,6 +63,8 @@ account expenses:subscriptions
 account expenses:travel
 account expenses:health
 account expenses:gifts
+account expenses:freelance:software
+account expenses:freelance:travel
 `,
 );
 
@@ -159,6 +165,11 @@ for (const [mi, m] of months.entries()) {
   ev.push([10, '*', 'Brokerage | Buy VTI', [['assets:brokerage', `2 VTI @ $${vti[mi].toFixed(2)}`], ['assets:checking', null]]]);
   ev.push([11, '*', 'Brokerage | Buy BND', [['assets:brokerage', `5 BND @ $${bnd[mi].toFixed(2)}`], ['assets:checking', null]]]);
   if (m === '2026-06' || m === '2026-09') ev.push([26, '*', 'Brokerage | VTI dividend', [['assets:checking', usd(m === '2026-06' ? 41.18 : 43.92)], ['income:dividends', null]]]);
+  if (m === '2026-09') ev.push([17, '*', 'Brokerage | Sell VTI', [['assets:brokerage', '-3 VTI @ $281.40'], ['assets:checking', usd(844.2)], ['income:gains', null]]]);
+  // A freelance side, the second set of books in this journal.
+  if (m !== '2026-05') ev.push([19, '*', 'Studio Norte | Website work', [['assets:checking', usd({ '2026-06': 850, '2026-07': 600, '2026-08': 1100, '2026-09': 600, '2026-10': 950 }[m])], ['income:freelance:design', null]]]);
+  ev.push([6, '*', 'Pixel Tools | Licence', [['expenses:freelance:software', usd(24)], ['liabilities:credit card', null]]]);
+  if (m === '2026-08') ev.push([18, '*', 'Regional Rail | To Studio Norte', [['expenses:freelance:travel', usd(38.5)], ['liabilities:credit card', null]]]);
   if (m === '2026-07') {
     ev.push([18, '*', 'Air Europa | Flights', [['expenses:travel', usd(684.4)], ['liabilities:credit card', null]], 'trip:lisbon']);
     ev.push([22, '*', 'Hotel Lisboa', [['expenses:travel', '410,00 EUR @@ $451.00'], ['liabilities:credit card', null]], 'trip:lisbon']);

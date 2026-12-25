@@ -44,6 +44,21 @@ all survive. Before anything is saved, the patched journal is re-parsed by
 hledger; if it no longer parses, balances or passes its assertions, the save
 is refused and you see hledger's own error. See [docs/WRITER.md](docs/WRITER.md).
 
+## hledger 2
+
+The app runs hledger 2.0.2. It reads nearly every hledger 1 journal as before, but
+is stricter about a few things:
+
+- a sale with a cost basis (`-5 X {$5}`) whose purchase wasn't recorded the same way;
+- account names with an empty part (`a::b`);
+- numbers that contradict a `decimal-mark` directive.
+
+The app shows hledger's message and the line, and changes nothing. For the first
+one, `--ignore-lots` in an `hledger.conf` next to the journal brings back the old
+reading. To have realised gains worked out, add a `lots:` tag to a commodity:
+`commodity 1.000 VTI  ; lots:`. The full list is under D-033 in
+[docs/DECISIONS.md](docs/DECISIONS.md).
+
 ## Development
 
 ```sh
