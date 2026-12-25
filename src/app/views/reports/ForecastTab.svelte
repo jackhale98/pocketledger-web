@@ -183,7 +183,7 @@
   };
 
   // ─── Rules ───
-  const journalFiles = $derived(app.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f)));
+  const journalFiles = $derived(app.entryFiles);
   const rules = $derived(findRules(app.files, journalFiles));
 
   function ruleFor(t: Txn): PeriodicRule | undefined {

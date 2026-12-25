@@ -122,7 +122,7 @@
   const kept = $derived(totalIncome - totalExpense);
   const hidden = $derived(worth ? otherCommodities(worth.totals.amounts, commodity) : []);
   const noAccounts = $derived(!!app.book && !!worth && !hidden.length && worthSeries.every((v) => v === 0));
-  const bookName = $derived(app.book === 'other' ? app.vault?.books?.other : app.vault?.books?.name);
+  const bookName = $derived(app.bookName);
   const intervalWord = $derived({ daily: 'day', weekly: 'week', monthly: 'month', quarterly: 'quarter', yearly: 'year' }[f.chartInterval]);
   const periodWords = $derived(f.preset === 'custom' ? 'These dates' : rangeLabel(f.preset));
   const prefixSymbol = $derived(commodity.length === 1 ? commodity : '');

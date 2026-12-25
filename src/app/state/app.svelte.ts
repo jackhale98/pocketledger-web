@@ -10,13 +10,15 @@ import type { AccountInfo, CommodityInfo, Engine, EngineError, JournalStats, Txn
 import type { Patch, TxnDraft } from '$lib/contracts/writer';
 import type { VaultRecord, VaultStore } from '$lib/contracts/storage';
 import { createEngineClient, EngineCallError, type EngineClient } from '$lib/engine/client';
-import { makeSnapshot, guessRootFile, isEngineFile } from '$lib/vault';
+import { makeSnapshot, guessRootFile, isEntryFile } from '$lib/vault';
+import { isConfFile } from '$lib/vault/flags';
+import { filesRead } from '$lib/journal/close';
 import { demoFiles } from '$lib/vault/demo';
 import { windowStart, WINDOW_TXNS } from '$lib/vault/window';
 import { writer } from '$lib/journal/writer';
 import { vaultStore } from '$lib/store';
 import { localTexts, rebase, saveIfUnchanged, type RebaseConflict } from '$lib/sync';
-import { bookFilter, closingFilter, scoped, type Book } from '../lib/books';
+import { bookChoices, bookFilter, closingFilter, readBooks, scoped, tagValues, type Book } from '../lib/books';
 import { shortNames } from '../lib/names';
 import { settings } from './settings.svelte';
 import { toasts } from './toast.svelte';
@@ -99,7 +101,10 @@ export class AppState {
 
   private store: VaultStore | null = null;
 
-  /** Which books are on screen (business, personal or everything). */
+  /** How this journal is split, if it is, and which part is on screen. */
+  books = $derived.by(() => readBooks(this.vault?.books));
+  bookValues = $state.raw<string[]>([]);
+  bookChoices = $derived.by(() => bookChoices(this.books, this.bookValues));
   book = $state<Book>('');
   setBook(book: Book) {
     this.book = book;
@@ -109,14 +114,13 @@ export class AppState {
       /* ignore */
     }
   }
-  bookFilter = $derived.by(() => bookFilter(this.vault?.books, this.book));
+  bookFilter = $derived.by(() => bookFilter(this.books, this.book));
   /** Year-end closing entries, left out of statements and budgets (see closingFilter). */
   closing = $state.raw<string[]>([]);
   /** What lists and reports ask: hledger, limited to the chosen books. A new one after every change to the journal. */
   view: Engine | null = $derived.by(() => (this.revision && this.engine ? scoped(this.engine, this.bookFilter, this.closing) : null));
   get bookName(): string {
-    const b = this.vault?.books;
-    return !b || !this.book ? '' : this.book === 'named' ? b.name : b.other;
+    return this.book ? (this.bookChoices.find((c) => c.id === this.book)?.name ?? this.book.slice(1)) : '';
   }
 
   private names = $derived.by(() => shortNames(this.accounts.filter((a) => a.used || a.declared).map((a) => a.name)));
@@ -204,7 +208,7 @@ export class AppState {
       rootFile: 'main.journal',
       createdAt: Date.now(),
       lastOpenedAt: Date.now(),
-      books: { name: 'Freelance', other: 'Personal', words: ['freelance'] },
+      books: { sets: [{ name: 'Freelance', query: 'acct:freelance' }], other: 'Personal' },
     };
     await this.setVault(rec, files);
   }
@@ -225,7 +229,7 @@ export class AppState {
   /** Create a vault from files (import, new journal, or a provider's first download). */
   async createVault(init: Omit<VaultRecord, 'id' | 'createdAt' | 'lastOpenedAt' | 'rootFile'> & { rootFile?: string }, files: Record<string, string>, opts: { synced?: boolean; prepare?: (rec: VaultRecord) => Promise<void> } = {}) {
     if (!this.store) throw new Error('This browser does not allow local storage, so only the demo is available.');
-    const rootFile = init.rootFile ?? guessRootFile(Object.keys(files));
+    const rootFile = init.rootFile ?? guessRootFile(files);
     if (!rootFile) throw new Error('No journal file found (.journal, .hledger, .ledger or .j).');
     const rec: VaultRecord = { ...init, rootFile, id: crypto.randomUUID(), createdAt: Date.now(), lastOpenedAt: Date.now() };
     await this.store.putVault(rec);
@@ -273,6 +277,7 @@ export class AppState {
     const rec = { ...this.vault, ...patch };
     this.vault = rec;
     if (this.store && rec.provider !== 'demo') await this.store.putVault(rec);
+    if ('books' in patch) await this.refreshBooks();
     await this.refreshVaults();
   }
 
@@ -280,13 +285,15 @@ export class AppState {
     return this.exclusive(async () => {
       this.vault = rec;
       this.files = files;
+      this.bookValues = [];
       this.undoStack = [];
       this.revision = '';
       this.txns = [];
       this.book = '';
       try {
         localStorage.setItem(LAST_VAULT, rec.id);
-        if (rec.books) this.book = (localStorage.getItem(`pl:book:${rec.id}`) as Book | null) ?? '';
+        const kept = rec.books ? localStorage.getItem(`pl:book:${rec.id}`) : null;
+        this.book = kept === 'named' ? `=${this.books?.sets?.[0]?.name ?? ''}` : (kept ?? '');
       } catch {
         /* ignore */
       }
@@ -366,9 +373,19 @@ export class AppState {
     void this.refreshLists(revision);
   }
 
+  /** The split's tag may have gained or lost values. A part that is gone can't stay on screen. */
+  private async refreshBooks() {
+    const tag = this.books?.tag;
+    const values = tag && this.engine ? await tagValues(this.engine, tag) : [];
+    if (!values || tag !== this.books?.tag) return;
+    this.bookValues = values;
+    if (this.book && !this.bookChoices.some((c) => c.id === this.book)) this.setBook('');
+  }
+
   private async refreshLists(revision: string) {
     const engine = this.engine!;
     try {
+      await this.refreshBooks();
       const [payees, accounts, commodities] = [await engine.payees(), await engine.accounts(), await engine.commodities()];
       if (revision !== this.revision) return;
       this.payees = payees;
@@ -582,15 +599,19 @@ export class AppState {
   /** The journal file new entries dated `date` should go to: a file named for the year, else the vault's setting. */
   targetFor(date: string): string {
     const year = date.slice(0, 4);
-    const journals = this.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f));
+    const journals = this.entryFiles.filter((f) => this.filesRead.has(f));
     const byYear = journals.filter((f) => new RegExp(`(^|/)${year}[^/]*\\.[a-z]+$`, 'i').test(f) || new RegExp(`(^|/)${year}/`).test(f));
     if (byYear.length === 1) return byYear[0]!;
     return this.addTargetFile();
   }
 
   engineFiles(): string[] {
-    return Object.keys(this.files).filter(isEngineFile).sort();
+    return Object.keys(this.files).filter((f) => !isConfFile(f)).sort();
   }
+  /** Journals that new entries can go in. */
+  entryFiles = $derived.by(() => this.engineFiles().filter(isEntryFile));
+  /** The files hledger reads from the main journal: itself, and what it includes. */
+  filesRead = $derived.by(() => filesRead(this.files, this.vault?.rootFile ?? ''));
 }
 
 export const app = new AppState();

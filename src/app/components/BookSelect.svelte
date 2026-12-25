@@ -1,17 +1,14 @@
 <script lang="ts">
-  // Business, personal or everything (shown once Settings says what "business" is).
+  // One part of the journal, or everything (shown once Settings says how it is split).
   import { app } from '../state/app.svelte';
-  import type { Book } from '../lib/books';
-  const b = $derived(app.vault?.books);
 </script>
 
-{#if b}
+{#if app.bookChoices.length}
   <label class="book" class:on={app.book}>
     <span class="sr-only">Books</span>
-    <select value={app.book} onchange={(e) => app.setBook((e.currentTarget as HTMLSelectElement).value as Book)}>
+    <select value={app.book} onchange={(e) => app.setBook((e.currentTarget as HTMLSelectElement).value)}>
       <option value="">Everything</option>
-      <option value="named">{b.name}</option>
-      <option value="other">{b.other}</option>
+      {#each app.bookChoices as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
     </select>
   </label>
 {/if}

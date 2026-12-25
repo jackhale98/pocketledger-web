@@ -8,12 +8,15 @@ import type { Status, Txn, VaultSnapshot } from '../contracts/engine';
 import { draftFromTxn, planDelete, planEdit, apply } from './writer';
 import { accountNameProblem } from './rename';
 import { markAll } from './status';
+import { setTag, tagNameProblem } from './tags';
 
 export type BulkAction =
   /** Replace account `from` (exactly; not its subaccounts) with `to` in the transactions' postings. */
   | { kind: 'account'; from: string; to: string }
   /** Set the mark of whole transactions, every line of them: '*' cleared, '!' pending, '' unmarked. */
   | { kind: 'status'; status: Status }
+  /** Give whole transactions a tag, or take it away (`value` null). */
+  | { kind: 'tag'; name: string; value: string | null }
   | { kind: 'delete' };
 
 export interface BulkPlan {
@@ -54,6 +57,10 @@ export function planBulk(files: Record<string, string>, rootFile: string, txns: 
     const problem = accountNameProblem(action.to);
     if (problem) throw new Error(problem);
   }
+  if (action.kind === 'tag') {
+    const problem = tagNameProblem(action.name);
+    if (problem) throw new Error(problem);
+  }
   let next = { ...files };
   let changed = 0;
   let unchanged = 0;
@@ -64,6 +71,11 @@ export function planBulk(files: Record<string, string>, rootFile: string, txns: 
     else {
       const d = draftFromTxn(txn, snap);
       if (action.kind === 'status') patches = planEdit(snap, txn, markAll(d, action.status));
+      else if (action.kind === 'tag') {
+        const { comment = '', ...rest } = d;
+        const now = setTag(comment, action.name, action.value);
+        patches = planEdit(snap, txn, now ? { ...rest, comment: now } : rest);
+      }
       else
         patches = planEdit(snap, txn, {
           ...d,

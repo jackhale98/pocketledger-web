@@ -6,9 +6,10 @@
   import { syncState } from '../state/sync.svelte';
   import { persistStorage, isIOS, isStandalone } from '$lib/pwa/register';
   import { FolderProvider } from '$lib/fsa/provider';
-  import { isVaultFile } from '$lib/vault';
+  import { guessRootFile, isJournalFile } from '$lib/vault';
+  import { chosenFolder, chosenTexts } from '../lib/chosen';
   import { newJournalTemplate } from '../lib/template';
-  import { guessBooks } from '../lib/books';
+  import { bookFilter, guessSets } from '../lib/books';
   import type { Books } from '$lib/contracts/storage';
   import Sheet from '../components/Sheet.svelte';
   import SyncSettings from '../components/SyncSettings.svelte';
@@ -43,23 +44,23 @@
   async function importFiles(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const list = [...(input.files ?? [])];
-    const files: Record<string, string> = {};
-    for (const f of list) {
-      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-      const path = rel.includes('/') && input.hasAttribute('webkitdirectory') ? rel.split('/').slice(1).join('/') : rel;
-      if (isVaultFile(path)) files[path] = await f.text();
-    }
+    const folder = input.hasAttribute('webkitdirectory');
     input.value = '';
-    if (!Object.keys(files).length) {
-      toasts.show('No journal, rules or CSV files found', { tone: 'error' });
+    if (!list.length) return;
+    const files = folder ? await chosenFolder(list) : (await chosenTexts(list)).files;
+    if (!Object.keys(files).some(isJournalFile)) {
+      toasts.show(folder ? 'No journal found in that folder' : 'No journal found among those files', { tone: 'error' });
       return;
     }
     try {
-      const name = list[0]?.name.replace(/\.[^.]+$/, '') ?? 'Imported';
-      await app.createVault({ name, provider: 'local' }, files);
+      const root = guessRootFile(files)!;
+      const name = (folder && list[0]!.webkitRelativePath.split('/')[0]) || root.split('/').pop()!.replace(/^\./, '').replace(/\.[^.]+$/, '');
+      await app.createVault({ name, provider: 'local', rootFile: root }, files);
       addOpen = false;
       persisted = await persistStorage();
-      toasts.show(`Imported ${Object.keys(files).length} file(s)`, { tone: 'ok' });
+      const n = Object.keys(files).length;
+      const unread = app.entryFiles.filter((f) => !app.filesRead.has(f)).length;
+      toasts.show(`Imported ${n} file${n === 1 ? '' : 's'}. ${n > 1 ? `The main journal is ${root}` : ''}${unread ? `, which doesn't include ${unread} of the others` : ''}`.replace(/\. $/, ''), { tone: 'ok', ...(unread ? { action: { label: 'See files', run: () => router.go('files') } } : {}) });
       router.go('transactions');
     } catch (err) {
       toasts.show((err as Error).message, { tone: 'error' });
@@ -114,15 +115,62 @@
     }
   }
 
-  // ---- business and personal
-  const books = $derived(app.vault?.books ?? null);
-  function setBooks(patch: Partial<Books> | null) {
-    if (!patch) app.setBook('');
-    void app.updateVault({ books: patch ? { ...(books ?? guessBooks(app.accounts) ?? { name: 'Business', other: 'Personal', words: ['business'] }), ...patch } : null });
+  // ---- parts of the journal to look at on their own
+  const books = $derived(app.books);
+  let tagNames = $state.raw<string[]>([]);
+  /** Tags hledger or the app itself gives a meaning to. */
+  const OWN = ['type', 'clopen', 'retain', 'lots', 'assert', 't'];
+  $effect(() => {
+    const engine = app.engine;
+    if (!engine || !app.revision) return;
+    void engine.raw(['tags']).then((r) => (tagNames = r.code === 0 ? r.stdout.split('\n').map((t) => t.trim()).filter((t) => t && !OWN.includes(t)) : []));
+  });
+  const splitBy = $derived(!books ? '' : books.tag ? `tag:${books.tag}` : 'query');
+  const saveBooks = (b: Books | null) => app.updateVault({ books: b });
+  function chooseSplit(by: string) {
+    problems = {};
+    app.setBook('');
+    if (!by) return void saveBooks(null);
+    if (by.startsWith('tag:')) return void saveBooks({ tag: by.slice(4), other: books?.other ?? '' });
+    const guess = guessSets(app.accounts);
+    void saveBooks({ sets: guess.length ? guess : [{ name: 'Business', query: '' }], other: books?.other || 'Personal' });
   }
-  const bookAccounts = $derived.by(() => {
-    const words = new Set((books?.words ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean));
-    return app.accounts.filter((a) => a.name.toLowerCase().split(':').some((p) => words.has(p))).map((a) => a.name);
+  /** What hledger says about a set's query it can't read, by the set. */
+  let problems = $state.raw<Record<string, string>>({});
+  async function setSet(i: number, patch: { name?: string; query?: string } | null) {
+    const sets = (books?.sets ?? []).map((s) => ({ ...s }));
+    if (!patch) sets.splice(i, 1);
+    else sets[i] = { ...(sets[i] ?? { name: '', query: '' }), ...patch };
+    const s = sets[i];
+    if (patch && s) {
+      s.name = s.name.trim() || `Set ${i + 1}`;
+      while (sets.some((x, k) => k !== i && x.name === s.name)) s.name += ' 2';
+    }
+    app.setBook('');
+    problems = {};
+    await saveBooks({ sets, other: books?.other ?? '' });
+  }
+  /** How many entries each part has. */
+  let counts = $state.raw<(number | null)[]>([]);
+  $effect(() => {
+    const engine = app.engine;
+    const list = app.bookChoices.map((c) => c.id);
+    const b = books;
+    if (!engine || !app.revision || !b) return;
+    let on = true;
+    void (async () => {
+      const found: (number | null)[] = [];
+      const wrong: Record<string, string> = {};
+      for (const id of list) {
+        // One line for each entry, empty or not (`stats` counts them all whatever the query).
+        const r = await engine.raw(['codes', '--empty', ...bookFilter(b, id)]).catch(() => null);
+        if (!on) return;
+        found.push(r?.code === 0 ? r.stdout.split('\n').length - 1 : null);
+        if (r && r.code !== 0 && id !== 'other') wrong[id] = r.stderr.replace(/^hledger: (Error: )?/, '').trim();
+      }
+      if (on) [counts, problems] = [found, wrong];
+    })();
+    return () => (on = false);
   });
 
   // ---- tax year
@@ -154,13 +202,13 @@
     <div class="two">
       <label class="field"><span>Main journal</span>
         <select class="input" value={app.vault.rootFile} onchange={(e) => app.updateVault({ rootFile: (e.currentTarget as HTMLSelectElement).value }).then(() => app.reload())}>
-          {#each app.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f)) as f (f)}<option value={f}>{f}</option>{/each}
+          {#each app.entryFiles as f (f)}<option value={f}>{f}</option>{/each}
         </select>
       </label>
       <label class="field"><span>New transactions go to</span>
         <select class="input" value={app.vault.addTarget ?? ''} onchange={(e) => app.updateVault({ addTarget: (e.currentTarget as HTMLSelectElement).value || null })}>
           <option value="">The main journal</option>
-          {#each app.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f) && f !== app.vault?.rootFile) as f (f)}<option value={f}>{f}</option>{/each}
+          {#each app.entryFiles.filter((f) => f !== app.vault?.rootFile) as f (f)}<option value={f}>{f}</option>{/each}
         </select>
       </label>
     </div>
@@ -173,17 +221,38 @@
 
 <section aria-labelledby="b-h">
   <h2 id="b-h" class="rule">Business and personal</h2>
-  <label class="check"><input type="checkbox" checked={!!books} onchange={(e) => setBooks((e.currentTarget as HTMLInputElement).checked ? {} : null)} /> <span>This journal holds two sets of books<small class="muted">Lists, reports, budgets and statements get a menu to show one or the other.</small></span></label>
+  <p class="sm">Look at one part of this journal on its own: a business, a client, a rented flat, one person. Use the tags or accounts you already have. Nothing is added to your files.</p>
+  <label class="field"><span>Tell them apart by</span>
+    <select class="input" value={splitBy} onchange={(e) => chooseSplit((e.currentTarget as HTMLSelectElement).value)}>
+      <option value="">Nothing, keep it all together</option>
+      {#if tagNames.length || books?.tag}
+        <optgroup label="A tag, one part for each value">
+          {#each books?.tag && !tagNames.includes(books.tag) ? [books.tag, ...tagNames] : tagNames as t (t)}<option value="tag:{t}">{t}</option>{/each}
+        </optgroup>
+      {/if}
+      <option value="query">Account names or other hledger queries</option>
+    </select>
+  </label>
+  {#if books?.sets}
+    <ul class="sets">
+      {#each books.sets as s, i (i)}
+        <li>
+          <label class="field"><span>Name</span><input class="input" value={s.name} onchange={(e) => setSet(i, { name: e.currentTarget.value })} /></label>
+          <label class="field"><span>Which entries</span><input class="input mono" value={s.query} placeholder="acct:business" autocapitalize="off" autocomplete="off" spellcheck="false" aria-invalid={!!problems[`=${s.name}`]} onchange={(e) => setSet(i, { query: e.currentTarget.value.trim() })} /></label>
+          {#if problems[`=${s.name}`]}<p class="sm neg pre" role="alert">{problems[`=${s.name}`]}</p>{/if}
+          {#if books.sets.length > 1}<button class="link" type="button" onclick={() => setSet(i, null)} aria-label="Remove {s.name}">Remove</button>{/if}
+        </li>
+      {/each}
+    </ul>
+    <p class="sm muted">Any hledger query: <code>acct:business</code> for accounts with that in their name, <code>tag:client=acme</code> for a tag, <code>acct:rental or tag:rental</code> for either.</p>
+    <button class="link" type="button" onclick={() => setSet(books.sets!.length, { name: '', query: '' })}>Add another</button>
+  {/if}
   {#if books}
-    <div class="two">
-      <label class="field"><span>Call one</span><input class="input" value={books.name} onchange={(e) => setBooks({ name: (e.currentTarget as HTMLInputElement).value.trim() || 'Business' })} /></label>
-      <label class="field"><span>and everything else</span><input class="input" value={books.other} onchange={(e) => setBooks({ other: (e.currentTarget as HTMLInputElement).value.trim() || 'Personal' })} /></label>
-    </div>
-    <label class="field"><span>What marks an entry as {books.name}</span>
-      <input class="input" value={books.words.join(', ')} autocapitalize="off" autocomplete="off" spellcheck="false" onchange={(e) => setBooks({ words: (e.currentTarget as HTMLInputElement).value.split(',').map((w) => w.trim()).filter(Boolean) })} />
-      <small class="muted">Part of an account name, or a tag. Separate several with commas.</small>
-    </label>
-    <p class="sm">{#if bookAccounts.length}{bookAccounts.length} account{bookAccounts.length === 1 ? '' : 's'}: {bookAccounts.slice(0, 4).join(', ')}{bookAccounts.length > 4 ? ` and ${bookAccounts.length - 4} more` : ''}.{:else}No account has this in its name yet. Use one like <code>expenses:{books.words[0] ?? 'business'}:travel</code>, or add <code>{books.words[0] ?? 'business'}:</code> to an entry's note.{/if}</p>
+    <label class="field"><span>Call everything else</span><input class="input" value={books.other} placeholder={books.tag ? `No ${books.tag}` : 'Everything else'} onchange={(e) => saveBooks({ ...books, other: e.currentTarget.value.trim() })} /></label>
+    {#if app.bookChoices.length}
+      <p class="sm">A menu on lists, reports, budgets and statements will offer:</p>
+      <ul class="parts" aria-label="Parts of this journal">{#each app.bookChoices as c, i (c.id)}<li><span>{c.name}</span>{#if counts[i] != null}<span class="muted">{counts[i]} {counts[i] === 1 ? 'entry' : 'entries'}</span>{/if}</li>{/each}</ul>
+    {/if}
   {/if}
 </section>
 
@@ -245,7 +314,7 @@
       <button class="choice" type="button" onclick={openFolder}><strong>A folder on this computer</strong><small>Edits the files where they are</small></button>
     {/if}
     <label class="choice"><strong>Copy files into this browser</strong><small>Journal, rules and CSV files</small>
-      <input class="sr-only" type="file" multiple accept=".journal,.hledger,.ledger,.j,.rules,.csv,.prices,text/plain" onchange={importFiles} /></label>
+      <input class="sr-only" type="file" multiple onchange={importFiles} /></label>
     <label class="choice"><strong>Copy a folder into this browser</strong><small>Keeps included files where they belong</small>
       <input class="sr-only" type="file" webkitdirectory multiple onchange={importFiles} /></label>
   </div>
@@ -301,6 +370,12 @@
   .date .input { width: auto; }
   .check { display: flex; gap: 12px; align-items: flex-start; min-height: 36px; padding: 6px 0; cursor: pointer; }
   small { display: block; font-size: var(--fs-xs); }
+  .sets, .parts { width: 100%; list-style: none; margin: 0; padding: 0; }
+  .sets li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px 12px; align-items: end; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .sets .link { grid-column: 3; grid-row: 1; min-height: var(--tap); }
+  @media (max-width: 480px) { .sets li { grid-template-columns: minmax(0, 1fr) auto; } .sets li .field:nth-child(2) { grid-column: 1 / -1; grid-row: 2; } .sets .link { grid-column: 2; } }
+  .parts li { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: var(--fs-s); overflow-wrap: anywhere; }
+  .pre { grid-column: 1 / -1; margin: 0; white-space: pre-wrap; font-family: var(--mono, monospace); }
   .sm { font-size: var(--fs-s); overflow-wrap: anywhere; }
   .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 10px 0; font-size: var(--fs-s); }
   .kv dt { color: var(--text-3); }

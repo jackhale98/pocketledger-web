@@ -28,7 +28,9 @@ import {
 } from '$lib/contracts/storage';
 import type { ValidateHook } from '$lib/sync/engine';
 import { merge3 } from '$lib/sync/merge';
+import { namedByInclude } from '$lib/journal/close';
 import { assertVaultPath, syncable } from '$lib/sync/paths';
+import { collectFiles } from '$lib/vault';
 import { tokenAuth } from './providers';
 
 export type GitProgress = { phase: string; loaded: number; total?: number };
@@ -71,13 +73,15 @@ const decoder = new TextDecoder();
 
 export class IsoGitWorkspace implements GitWorkspace {
   readonly #o: IsoGitWorkspaceOptions;
-  readonly #include: (path: string) => boolean;
+  readonly #usual: (path: string) => boolean;
+  /** Files an `include` line names whatever their ending (`include prices.db`), as of the last readFiles(). */
+  #named: ((path: string) => boolean) | null = null;
   /** Shared object cache: makes repeated reads from packfiles fast. */
   readonly #cache = {};
 
   constructor(options: IsoGitWorkspaceOptions) {
     this.#o = options;
-    this.#include = options.include ?? syncable;
+    this.#usual = options.include ?? syncable;
   }
 
   get dir(): string {
@@ -248,9 +252,13 @@ export class IsoGitWorkspace implements GitWorkspace {
     await this.#flush();
   }
 
-  /** Every included file in the working tree (committed or not). */
+  #include(path: string): boolean {
+    return this.#usual(path) || !!this.#named?.(path);
+  }
+
+  /** Every file in the working tree that belongs to the journal (committed or not). */
   async readFiles(): Promise<Record<string, string>> {
-    const out: Record<string, string> = {};
+    const found: string[] = [];
     const walk = async (rel: string) => {
       const abs = rel ? `${this.#o.dir}/${rel}` : this.#o.dir;
       let names: string[];
@@ -267,13 +275,22 @@ export class IsoGitWorkspace implements GitWorkspace {
         };
         if (stat.isDirectory()) {
           if (!name.startsWith('.')) await walk(path);
-        } else if (this.#include(path)) {
-          const text = await this.#readWorking(path);
-          if (text !== null) out[path] = text;
-        }
+        } else found.push(path);
       }
     };
     await walk('');
+    const gone = new Set<string>();
+    const out = await collectFiles(
+      found,
+      async (path) => {
+        const text = await this.#readWorking(path);
+        if (text === null) gone.add(path);
+        return text ?? '';
+      },
+      this.#usual,
+    );
+    for (const p of gone) delete out[p];
+    this.#named = namedByInclude(out);
     return out;
   }
 
@@ -294,6 +311,7 @@ export class IsoGitWorkspace implements GitWorkspace {
 
   /** Uncommitted changes to included files, compared with HEAD. */
   async status(): Promise<GitStatusEntry[]> {
+    if (!this.#named) await this.readFiles();
     const rows = await git.statusMatrix({
       ...this.#local(),
       filter: (p) => this.#include(p) && !p.split('/').slice(0, -1).some((s) => s.startsWith('.')),

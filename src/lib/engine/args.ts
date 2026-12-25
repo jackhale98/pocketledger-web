@@ -65,6 +65,18 @@ export function allOf(queries: string[][]): string[] {
   return [`expr:${used.map((q) => `(${boolQuery(q)})`).join(' AND ')}`];
 }
 
+/** A query matching whatever none of `queries` does. */
+export function noneOf(queries: string[][]): string[] {
+  const used = queries.map((q) => q.filter((t) => t.trim() !== '')).filter((q) => q.length);
+  return used.length ? [`expr:${used.map((q) => `not (${boolQuery(q)})`).join(' AND ')}`] : [];
+}
+
+/** A query as a person types it. With `and`, `or` or `not` between terms it is hledger's `expr:` kind. */
+export function parseQuery(q: string): string[] {
+  const terms = splitQuery(q);
+  return terms.length > 1 && !/^expr:/i.test(q.trim()) && terms.some((t) => /^\(?(and|or|not)$/i.test(t)) ? [`expr:${q.trim()}`] : terms;
+}
+
 /** Split a raw hledger query string into argv words, honouring quotes ("a b", 'a b'). */
 export function splitQuery(q: string): string[] {
   const out: string[] = [];

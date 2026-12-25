@@ -13,6 +13,7 @@
 
 import type { Txn } from '../contracts/engine';
 import type { Patch } from '../contracts/writer';
+import { isJournalFile } from '../vault/names';
 import { detectEol, isBlank, splitLines } from './locate';
 import { apply, parsePostingLine } from './writer';
 
@@ -159,9 +160,9 @@ export interface IncludeLine {
 export function includeLines(files: Record<string, string>): IncludeLine[] {
   const out: IncludeLine[] = [];
   for (const [file, text] of Object.entries(files)) {
-    if (!/\.(journal|hledger|ledger|j)$/i.test(file)) continue;
+    if (!isJournalFile(file) || !/^\uFEFF?[!@]?include[ \t]/m.test(text)) continue;
     splitLines(text).lines.forEach((l, i) => {
-      const m = /^include[ \t]+(.+?)[ \t]*(?:[ \t];.*)?$/.exec(l);
+      const m = /^[!@]?include[ \t]+(.+?)[ \t]*(?:[ \t];.*)?$/.exec(l);
       if (!m) return;
       const pattern = m[1]!.replace(/^[a-z]+:(?!\/)/i, ''); // FORMAT: prefix
       if (pattern.startsWith('/') || pattern.startsWith('~')) return;
@@ -169,6 +170,25 @@ export function includeLines(files: Record<string, string>): IncludeLine[] {
     });
   }
   return out;
+}
+
+/** Tests a path against the include lines in `files`. A pattern doesn't reach into hidden folders; a plain path may. */
+export function namedByInclude(files: Record<string, string>): (path: string) => boolean {
+  const incs = includeLines(files).map((i) => ({ file: i.file, path: i.resolved, re: /[*?[]/.test(i.resolved) ? globToRegExp(i.resolved) : null }));
+  const hidden = (p: string) => p.split('/').some((x) => x.startsWith('.'));
+  return (path) => incs.some((i) => i.file !== path && (i.re ? !hidden(path) && i.re.test(path) : i.path === path));
+}
+
+/** The files hledger reads when it opens `rootFile`: the root, what it includes, what those include, and so on. */
+export function filesRead(files: Record<string, string>, rootFile: string): Set<string> {
+  const seen = new Set([rootFile]);
+  const paths = Object.keys(files);
+  for (const f of seen) {
+    if (files[f] == null) continue;
+    const named = namedByInclude({ [f]: files[f] });
+    for (const p of paths) if (!seen.has(p) && named(p)) seen.add(p);
+  }
+  return seen;
 }
 
 /** Whether `path` is read by hledger: the root itself, or matched by an include. */

@@ -1,6 +1,6 @@
 // Filters shared by every Reports tab (PocketLedger applies one query to all reports).
 import type { Interval, QueryOpts } from '$lib/contracts/engine';
-import { allOf, splitQuery } from '$lib/engine/args';
+import { allOf, parseQuery } from '$lib/engine/args';
 import { presetRange, type PresetId } from '../lib/periods';
 import { valuationOpts } from './settings.svelte';
 import { app } from './app.svelte';
@@ -58,7 +58,7 @@ class ReportFilters {
   }
 
   get words(): string[] {
-    return splitQuery(this.query);
+    return parseQuery(this.query);
   }
 
   /** Interval for charts: explicit, or chosen from the range length. */

@@ -300,6 +300,8 @@ statements and Close year follow it.
 
 ## D-029 Two sets of books in one journal
 
+*How a journal is split was widened in D-037.*
+
 "Business and personal" is a query, not a second journal: accounts whose name has
 a chosen word, or entries with that tag, are one set and everything else is the
 other. `scoped()` (`src/app/lib/books.ts`) adds the query to every report, so all
@@ -423,3 +425,30 @@ and their text is left alone until they are ticked again. Reconcile keeps
 unfinished ticks in the browser's storage on this device, as unfinished entries
 are, and deletes them with the journal. Statements of liabilities are read as
 amounts owed.
+
+## D-037 Any tag or query splits a journal, and any included file belongs to it
+
+**Context.** D-029 knew one split: a word, as part of an account name or as a bare
+tag. A journal kept with `entity: acme` or with three businesses could not use it.
+Import, folders and sync also chose files by their ending, so a journal that says
+`include prices.db` or `include 2025.dat` worked on the command line and not here.
+
+**Decision.** People keep the conventions they have; the app only asks which one to
+go by. A split is either a tag, with one part for each value hledger lists
+(`tags NAME --values`), or named hledger queries. Both become hledger queries, so
+tags inherited from accounts and lines count as hledger counts them
+(`src/app/lib/books.ts`). The choice is stored on the device and nothing is written
+to the journal. Records saved before this are read as one named query with the same
+meaning.
+
+A file belongs to the journal when its ending is a usual one *or* an `include` line
+names it, followed from file to file (`collectFiles`, and the download step of a
+sync). Anything hledger does not read some other way by its ending is a journal. The
+main journal is the one no other file includes.
+
+**Consequences.** The entry form gets a field for the tag in use, filled in when one
+part is on screen, and selected entries can be tagged together. A pattern in an
+`include` line does not reach into hidden folders. Files outside the chosen folder
+(`include ~/x`, `../x`) can't be reached by a browser and are reported as missing.
+`tests/fidelity/cli.roundtrip.test.ts` takes in a folder with none of our names,
+changes it, and compares it with hledger 2.0 and 1.52 on the command line.

@@ -41,7 +41,7 @@ export async function fits(page: Page, what: string) {
 export async function openFiles(page: Page, files: Record<string, string>) {
   await openDemo(page);
   await go(page, 'settings?add=1');
-  await page.locator('input[type=file][accept*=".journal"]').setInputFiles(Object.entries(files).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
+  await page.getByLabel(/^Copy files into this browser/).setInputFiles(Object.entries(files).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
   await expect(page.getByText(/Imported \d+ file/)).toBeVisible();
 }
 

@@ -267,8 +267,16 @@ test('business and personal: one menu, every page', async ({ page }) => {
   await openFiles(page, { 'main.journal': '2026-12-01 * Opening\n    assets:checking   $1000\n    equity:opening\n\n2026-12-05 * Client A\n    assets:checking   $700\n    income:business:sales\n\n2026-12-06 * Laptop stand\n    expenses:business:kit   $60\n    assets:checking\n\n2026-12-07 * Dinner\n    expenses:food   $40\n    assets:checking\n\n2026-12-08 * Train to client\n    ; business:\n    expenses:travel   $15\n    assets:checking\n' });
   await go(page, 'settings');
   const region = page.getByRole('region', { name: 'Business and personal' });
-  await region.getByRole('checkbox').check();
-  await expect(region).toContainText('2 accounts');
+  await region.getByLabel('Tell them apart by').selectOption('query');
+  await region.getByLabel('Which entries').fill('acct:business or tag:business');
+  await region.getByLabel('Which entries').press('Tab');
+  await expect(region.getByRole('list', { name: 'Parts of this journal' }).getByRole('listitem')).toHaveText([/Business\s*3 entries/, /Personal\s*2 entries/]);
+  await region.getByLabel('Which entries').fill('acct:(');
+  await region.getByLabel('Which entries').press('Tab');
+  await expect(region.getByRole('alert')).toContainText('regular expression');
+  await region.getByLabel('Which entries').fill('acct:business or tag:business');
+  await region.getByLabel('Which entries').press('Tab');
+  await expect(region.getByRole('alert')).toHaveCount(0);
   await go(page, 'transactions');
   await page.getByLabel('Books').selectOption('Business');
   await expect(rows(page)).toHaveCount(3);
@@ -280,6 +288,79 @@ test('business and personal: one menu, every page', async ({ page }) => {
   await expect(page.getByRole('row', { name: /^Net/ })).toContainText('$625');
   await page.getByLabel('Books').selectOption('Personal');
   await expect(page.getByRole('row', { name: /^Net/ })).toContainText('$40');
+});
+
+test('any tag splits the journal, and entries can be tagged alone or together', async ({ page }) => {
+  await openFiles(page, { 'main.journal': '2026-12-01 Opening\n    assets:checking   $1000\n    equity:opening\n\n2026-12-05 Client A  ; entity: acme\n    assets:checking   $700\n    income:sales\n\n2026-12-06 Boiler  ; entity: flat 2\n    expenses:repairs   $60\n    assets:checking\n\n2026-12-07 Dinner\n    expenses:food   $40\n    assets:checking\n' });
+  await go(page, 'settings');
+  const region = page.getByRole('region', { name: 'Business and personal' });
+  await region.getByLabel('Tell them apart by').selectOption('tag:entity');
+  await region.getByLabel('Call everything else').fill('Personal');
+  await region.getByLabel('Call everything else').press('Tab');
+  const parts = region.getByRole('list', { name: 'Parts of this journal' }).getByRole('listitem');
+  await expect(parts).toHaveText([/acme\s*1 entry/, /flat 2\s*1 entry/, /Personal\s*2 entries/]);
+  await noAxeViolations(page);
+  await go(page, 'transactions');
+  await page.getByLabel('Books').selectOption('acme');
+  await expect(rows(page)).toHaveCount(1);
+
+  // Added here, it belongs here.
+  await newEntry(page).click();
+  const d = page.getByRole('dialog', { name: 'New transaction' });
+  await expect(d.getByRole('combobox', { name: 'entity' })).toHaveValue('acme');
+  await d.getByRole('combobox', { name: 'entity' }).fill('');
+  await d.getByRole('combobox', { name: 'entity' }).pressSequentially('acme two');
+  await expect(d.getByRole('combobox', { name: 'entity' })).toHaveValue('acme two');
+  await d.getByRole('combobox', { name: 'entity' }).fill('acme');
+  await d.getByRole('combobox', { name: 'Description' }).fill('Printer');
+  await d.getByRole('combobox', { name: 'Account 1' }).fill('expenses:office');
+  await d.getByRole('textbox', { name: 'Amount 1' }).fill('90');
+  await d.getByRole('combobox', { name: 'Account 2' }).fill('assets:checking');
+  await d.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(d).toBeHidden();
+  await expect(rows(page)).toHaveCount(2);
+  expect(await source(page, 'main.journal')).toMatch(/2026-\d\d-\d\d Printer {2}; entity: acme\n/);
+
+  await go(page, 'transactions');
+  await page.getByLabel('Books').selectOption('Personal');
+  await expect(rows(page)).toHaveCount(2);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.locator('main li label.row').filter({ hasText: 'Dinner' }).click();
+  await page.getByRole('region', { name: 'Selected transactions' }).getByRole('button', { name: 'Tag' }).click();
+  const t = page.getByRole('dialog', { name: 'Add or change a tag' });
+  await expect(t.getByRole('combobox', { name: 'Tag' })).toHaveValue('entity');
+  await t.getByRole('combobox', { name: 'Value' }).fill('flat 2');
+  await t.getByRole('button', { name: 'Tag 1 transaction' }).click();
+  await expect(t).toBeHidden();
+  await expect(page.locator('main li label.row')).toHaveCount(1);
+  expect(await source(page, 'main.journal')).toContain('2026-12-07 Dinner  ; entity: flat 2\n');
+});
+
+test('a bare tag is a tick box, and an include of a full path says what to do', async ({ page }) => {
+  await openFiles(page, { 'main.journal': '2026-12-01 Desk\n    ; business:\n    expenses:office   $90\n    assets:checking\n\n2026-12-02 Dinner\n    expenses:food   $40\n    assets:checking\n' });
+  await go(page, 'settings');
+  await page.getByLabel('Tell them apart by').selectOption('tag:business');
+  await expect(page.getByRole('list', { name: 'Parts of this journal' }).getByRole('listitem')).toHaveText([/business\s*1 entry/, /No business\s*1 entry/]);
+  await go(page, 'transactions');
+  await rows(page).filter({ hasText: 'Dinner' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
+  const d = page.getByRole('dialog', { name: 'Edit' });
+  await d.getByRole('checkbox', { name: 'Business' }).check();
+  await d.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(d).toBeHidden();
+  expect(await source(page, 'main.journal')).toContain('2026-12-02 Dinner  ; business:\n');
+
+  await openFiles(page, { 'main.journal': 'include ~/finance/old.journal\n' });
+  await expect(page.getByText(/This is a full path/)).toContainText('include old.journal');
+});
+
+test('an existing set of files opens as it is, whatever the files are called', async ({ page }) => {
+  await openFiles(page, { '2025.dat': '2025-05-01 Old\n    expenses:x   $1\n    assets:b\n', 'me.hledger': 'include 2025.dat\ninclude rates.db\n\n2026-05-01 New\n    expenses:x   $2\n    assets:b\n', 'rates.db': 'P 2026-01-01 EUR $1.10\n', 'spare.journal': '2024-01-01 Spare\n    expenses:x   $4\n    assets:b\n' });
+  await expect(page.getByText(/Imported 4 files. The main journal is me.hledger, which doesn't include 1 of the others/)).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
+  await go(page, 'files');
+  await expect(page.getByRole('link', { name: /spare\.journal/ })).toContainText('not read by hledger');
+  await expect(page.getByRole('link', { name: /rates\.db/ })).not.toContainText('not read');
 });
 
 test('an unfinished entry survives a stray tap and a switch to text', async ({ page }) => {

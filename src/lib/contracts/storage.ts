@@ -17,19 +17,23 @@ export interface VaultRecord {
   remote?: DropboxRemote | GitRemote | null;
   /** Default target for new transactions (vault-relative); null = rootFile. */
   addTarget?: string | null;
-  /** Two sets of books in one journal, e.g. business and personal (see src/app/lib/books.ts). */
+  /** Parts of one journal to look at on their own, e.g. business and personal (see src/app/lib/books.ts). */
   books?: Books | null;
   /** Vault is in a conflicted state after a merge that failed `check`. */
   conflicted?: boolean;
 }
 
+/** Kept on the device, never written to the journal: the tags and accounts it goes by are the person's own. */
 export interface Books {
-  /** e.g. "Business". */
-  name: string;
-  /** What everything else is called, e.g. "Personal". */
+  /** One set for each value of this tag (`entity: acme`). */
+  tag?: string;
+  /** Or named hledger queries. */
+  sets?: { name: string; query: string }[];
+  /** What everything else is called, e.g. "Personal"; '' for the usual words. */
   other: string;
-  /** Words that mark an entry as `name`: a part of an account name, or a tag. */
-  words: string[];
+  /** Before `tag` and `sets`: one set called `name`, by words in account names or tags. */
+  name?: string;
+  words?: string[];
 }
 
 export interface DropboxRemote {

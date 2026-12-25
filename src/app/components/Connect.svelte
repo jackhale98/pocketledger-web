@@ -9,7 +9,7 @@
   import { GitHubRestProvider } from '$lib/git/github-rest';
   import { githubSecretKey } from '$lib/git/providers';
   import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
-  import { guessRootFile, isEngineFile, isVaultFile } from '$lib/vault';
+  import { guessRootFile } from '$lib/vault';
   import { newJournalTemplate } from '../lib/template';
   import { app } from '../state/app.svelte';
   import { router } from '../state/router.svelte';
@@ -66,11 +66,11 @@
 
   async function finalize(rec: VaultRecord, create = false) {
     let files = await localTexts(store(), rec.id);
-    if (create && !guessRootFile(Object.keys(files).filter(isEngineFile))) {
+    if (create && !guessRootFile(files)) {
       await saveLocal(store(), rec.id, [{ path: 'main.journal', text: newJournalTemplate('$') }]);
       files = await localTexts(store(), rec.id);
     }
-    const root = guessRootFile(Object.keys(files).filter(isEngineFile));
+    const root = guessRootFile(files);
     if (!root) {
       empty = true;
       throw new Error('No journal (.journal, .hledger or .ledger file) was found there. Check the name, or start a new journal in that place.');
@@ -163,7 +163,6 @@
         const files = await ws.readFiles();
         await store().putFiles(
           Object.entries(files)
-            .filter(([p]) => isVaultFile(p))
             .map(([path, text]) => ({ vaultId: rec.id, path, text, base: text, baseRev: null, dirty: false, modifiedAt: Date.now() })),
         );
       }

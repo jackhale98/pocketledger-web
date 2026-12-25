@@ -3,7 +3,7 @@
   import type { Txn } from '$lib/contracts/engine';
   import type { MixedAmount } from '$lib/contracts/amount';
   import { dec, formatAmount, isNegative, sumMixed } from '$lib/engine/decimal';
-  import { splitQuery } from '$lib/engine/args';
+  import { parseQuery } from '$lib/engine/args';
   import { EngineCallError } from '$lib/engine/client';
   import { app } from '../state/app.svelte';
   import { editor } from '../state/editor.svelte';
@@ -93,7 +93,7 @@
       async () => {
         try {
           const found = await engine.transactions({
-            ...(q ? { query: query ? splitQuery(q) : wordsQuery(q) } : {}),
+            ...(q ? { query: query ? parseQuery(q) : wordsQuery(q) } : {}),
             ...(r.begin || r.end ? { period: r } : {}),
             ...(fc ? { forecast: true } : {}),
             ...(st ? { filters: [st === 'u' ? ['not:status:*', 'not:status:!'] : [`status:${st}`]] } : {}),

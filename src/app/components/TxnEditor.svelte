@@ -6,6 +6,7 @@
   import { draftFromText, writer } from '$lib/journal/writer';
   import { dec, formatAmount, styleFor } from '$lib/engine/decimal';
   import { entryMark, markOf, setMarks } from '$lib/journal/status';
+  import { getTag, setTag } from '$lib/journal/tags';
   import { splitDescription } from '../lib/names';
   import { makeSnapshot } from '$lib/vault';
   import { app, SaveError } from '../state/app.svelte';
@@ -81,7 +82,7 @@
   });
   const styles = $derived(new Map<string, AmountStyle>(app.commodities.filter((c) => c.style).map((c) => [c.symbol, c.style!])));
   const styleOf = (c: string) => styles.get(c) ?? styleFor(c);
-  const journalFiles = $derived(app.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f)));
+  const journalFiles = $derived(app.entryFiles);
 
   const blank = (): Row => ({ key: key++, account: '', amount: '', commodity: '', note: '', showNote: false, price: '', priceKind: '@', showPrice: false, keep: {} });
   function rowFrom(p: PostingDraft): Row {
@@ -94,6 +95,21 @@
       keep: { ...keep, ...(cost && !m ? { cost } : {}) },
     };
   }
+  /** The tag this journal is split by gets its own field. It is a tag in the note like any other. */
+  const splitTag = $derived(app.books?.tag ?? '');
+  const otherNote = () => (splitTag ? setTag(comment, splitTag, null) : comment).trim();
+  const partOf = $derived(splitTag ? getTag(comment, splitTag) : null);
+  /** What is being typed, kept as typed (a space before the next word) while it means what the note says. */
+  let partText = $state('');
+  const partShown = $derived(partText.replace(/[,\s]+/g, ' ').trim() === (partOf ?? '') ? partText : (partOf ?? ''));
+  function setPart(v: string) {
+    partText = v;
+    comment = setTag(comment, splitTag, v.trim() ? v : null);
+  }
+  /** The tag is only ever used bare (`business:`): an entry has it or not. */
+  const bareTag = $derived(app.bookValues.length > 0 && !app.bookValues.some(Boolean));
+  /** The same tag from the entry's lines or its accounts, which hledger counts too. */
+  const partFromLines = $derived(splitTag && editor.txn ? [...new Set(editor.txn.postings.flatMap((p) => p.tags).filter(([k, v]) => k.toLowerCase() === splitTag.toLowerCase() && v).map(([, v]) => v))].join(', ') : '');
   const formNow = (): Form => ({ date, date2, status, description, code, comment, rows: rows.map(({ key: _k, ...r }) => ({ ...r, showNote: false, showPrice: false })), targetFile, targetTouched });
   function applyDraft(d: TxnDraft) {
     date = d.date;
@@ -103,7 +119,7 @@
     code = d.code ?? '';
     comment = d.comment ?? '';
     rows = d.postings.map(rowFrom);
-    showMore = !!(code || comment || date2);
+    showMore = !!(code || otherNote() || date2);
   }
 
   // Initialise each time the sheet opens.
@@ -135,6 +151,8 @@
     }
     targetFile = app.targetFor(d?.date ?? todayISO());
     if (d) applyDraft(d);
+    // Added while looking at one part of the journal: it belongs there.
+    if (!editor.txn && splitTag && app.book.startsWith('=') && getTag(comment, splitTag) === null) comment = setTag(comment, splitTag, app.book.slice(1));
     if (d && !editor.txn) rawText = asText();
     while (rows.length < 2) rows.push(blank());
     inStep = pristine = JSON.stringify(formNow());
@@ -144,7 +162,7 @@
     if (kept && kept.of === sourceNow()) {
       ({ date, date2, status, description, code, comment, targetFile, targetTouched } = kept.form);
       rows = kept.form.rows.map((r) => ({ ...r, key: key++, showNote: !!r.note, showPrice: !!r.price }));
-      showMore = !!(code || comment || date2);
+      showMore = !!(code || otherNote() || date2);
       rawText = kept.rawText;
       raw = kept.raw;
       inStep = raw ? JSON.stringify(formNow()) : '';
@@ -446,6 +464,14 @@
           <select class="input" bind:value={status} onchange={() => rows.forEach((r) => (r.keep = withMark(r.keep, '')))}><option value="">{half ? 'Partly cleared' : 'Not cleared'}</option><option value="!">Pending</option><option value="*">Cleared</option></select>
         </label>
       </div>
+      {#if splitTag && bareTag}
+        <label class="check"><input type="checkbox" checked={partOf !== null} onchange={(e) => (comment = setTag(comment, splitTag, e.currentTarget.checked ? '' : null))} /> {splitTag[0]!.toUpperCase() + splitTag.slice(1)}</label>
+      {:else if splitTag}
+        <div class="field">
+          <label class="label" for="txn-part">{splitTag[0]!.toUpperCase() + splitTag.slice(1)}</label>
+          <Autocomplete id="txn-part" label={splitTag} bind:value={() => partShown, setPart} options={app.bookValues.filter(Boolean)} placeholder={partFromLines ? `${partFromLines} (from its lines or accounts)` : app.books?.other || 'None'} />
+        </div>
+      {/if}
 
       <div class="postings" role="group" aria-label="Postings">
         {#each rows as r, i (r.key)}

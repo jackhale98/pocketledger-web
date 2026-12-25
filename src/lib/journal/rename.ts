@@ -22,6 +22,7 @@
 // `assets:cash2` is never renamed when renaming `assets:cash` (only the name
 // itself or names below it, `assets:cash:…`, match).
 
+import { isJournalFile } from '../vault/names';
 import { isBlank, isIndentedComment, isTopLevelComment, isTxnHeader, joinLines, splitLines } from './locate';
 import { parsePostingLine, visualWidth } from './writer';
 
@@ -39,7 +40,6 @@ export interface RenamePlan {
   changes: RenameChange[];
 }
 
-const JOURNAL_RE = /\.(journal|hledger|ledger|j|prices)$/i;
 const RULES_RE = /\.rules$/i;
 
 /** Problems with a new account name, as a user-facing message; null when it can be written. */
@@ -259,7 +259,7 @@ export function planRenameAccount(files: Record<string, string>, from: string, t
   const changes: RenameChange[] = [];
   if (from === to) return { files: out, changes };
   for (const file of Object.keys(files).sort()) {
-    const journal = JOURNAL_RE.test(file);
+    const journal = isJournalFile(file);
     const rules = RULES_RE.test(file);
     if (!journal && !rules) continue;
     const l = splitLines(files[file]!);

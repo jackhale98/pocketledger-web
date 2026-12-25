@@ -23,8 +23,12 @@ GitHub, or a folder on disk.
   tax year and interval, printable and as CSV.
 - **Budget** — `~ monthly` and `~ yearly` rules against what was spent, month by
   month or for the year, optionally carrying over what is left.
-- **Business and personal** — one journal, two sets of books: a menu shows one,
-  the other or both, in every list and report.
+- **Business and personal** — look at one part of a journal on its own, in every
+  list and report. Split it by any tag you use (`entity: acme`), by accounts, or
+  by hledger queries of your own.
+- **Your existing files** — open a folder as it is: included files are found
+  whatever they are called, only the lines you change are touched, and the same
+  files keep working with hledger on the command line.
 - **CSV import** — from any bank's file: the columns are worked out for you,
   each entry gets its category in the preview ("always, for anything containing
   …" writes the rule), and repeats are recognised. Your own `.csv.rules` work

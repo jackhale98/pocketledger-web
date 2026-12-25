@@ -4,6 +4,8 @@
   import type { Status, Txn } from '$lib/contracts/engine';
   import { accountsUsed, planBulk, type BulkAction } from '$lib/journal/bulk';
   import { accountNameProblem } from '$lib/journal/rename';
+  import { tagNameProblem } from '$lib/journal/tags';
+  import { tagValues } from '../lib/books';
   import { app, SaveError } from '../state/app.svelte';
   import { toasts } from '../state/toast.svelte';
   import { pickable, type TxnSelection } from '../state/selection.svelte';
@@ -13,15 +15,19 @@
 
   let { sel, shown, hidden = 0 }: { sel: TxnSelection; shown: Txn[]; hidden?: number } = $props();
 
-  type Mode = 'account' | 'status' | 'delete';
+  type Mode = 'account' | 'status' | 'tag' | 'delete';
   let mode = $state<Mode | null>(null);
   let open = $state(false);
   let busy = $state(false);
   let errors = $state<SaveError | null>(null);
   let from = $state('');
   let to = $state('');
+  let tag = $state('');
+  let value = $state('');
+  let tagNames = $state.raw<string[]>([]);
+  let values = $state.raw<string[]>([]);
 
-  const TITLES: Record<Mode, string> = { account: 'Change account', status: 'Set status', delete: 'Delete transactions' };
+  const TITLES: Record<Mode, string> = { account: 'Change account', status: 'Set status', tag: 'Add or change a tag', delete: 'Delete transactions' };
   const picked = $derived(sel.list().map((p) => p.txn));
   const used = $derived(accountsUsed(picked));
   const usingFrom = $derived(picked.filter((t) => t.postings.some((p) => p.account === from && !p.generated)).length);
@@ -38,8 +44,22 @@
       if (!used.includes(from)) from = used.find((a) => !/^(assets|liabilities|equity)/.test(a)) ?? used[0] ?? '';
       to = '';
     }
+    if (m === 'tag') {
+      tag ||= app.books?.tag ?? '';
+      value = '';
+      void app.engine?.raw(['tags']).then((r) => (tagNames = r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []));
+    }
     open = true;
   }
+  $effect(() => {
+    const name = tag.trim();
+    if (mode !== 'tag' || !tagNames.includes(name) || !app.engine) return void (values = []);
+    void tagValues(app.engine, name).then((v) => (values = (v ?? []).filter(Boolean)));
+  });
+  const tagProblem = $derived(tag.trim() ? tagNameProblem(tag.trim()) : null);
+  const written = $derived(`${tag.trim()}:${value.trim() ? ` ${value.replace(/[,\s]+/g, ' ').trim()}` : ''}`);
+  const setTags = (v: string | null) =>
+    run({ kind: 'tag', name: tag.trim(), value: v }, `${v === null ? `remove tag ${tag.trim()} from` : `tag ${written} on`} ${n(sel.size)}`, (k) => (v === null ? `Took ${tag.trim()}: off ${n(k)}` : `Tagged ${n(k)} ${written}`));
 
   async function run(action: BulkAction, label: string, done: (k: number) => string) {
     if (!app.vault) return;
@@ -97,6 +117,7 @@
     {/if}
     <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('account')}>Account</button>
     <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('status')}>Status</button>
+    <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('tag')}>Tag</button>
     <button class="btn small danger" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('delete')}>Delete</button>
     <button class="btn small ghost" type="button" onclick={() => { sel.clear(); sel.active = false; }}>Done</button>
   </div>
@@ -126,6 +147,20 @@
         <button class="btn" type="button" disabled={busy} onclick={() => setStatus(s)}>{s.status ? `${s.status} ` : ''}{s.label}</button>
       {/each}
     </div>
+  {:else if mode === 'tag'}
+    <form class="form" onsubmit={(e) => { e.preventDefault(); if (tag.trim() && !tagProblem) void setTags(value); }}>
+      <div class="field">
+        <label class="label" for="bulk-tag">Tag</label>
+        <Autocomplete id="bulk-tag" label="Tag" bind:value={tag} options={tagNames} placeholder="client" invalid={!!tagProblem} />
+        {#if tagProblem}<small class="neg">{tagProblem}</small>{/if}
+      </div>
+      <div class="field">
+        <label class="label" for="bulk-value">Value (optional)</label>
+        <Autocomplete id="bulk-value" label="Value" bind:value={value} options={values} placeholder="acme" />
+      </div>
+      <p class="muted">{#if tag.trim() && !tagProblem}Writes <code>{written}</code> in the note of {n(sel.size)}. Anything else there stays.{:else}hledger can filter and split reports by tags.{/if}</p>
+      <button type="submit" hidden aria-label="Tag"></button>
+    </form>
   {:else if mode === 'delete'}
     <p>Delete {n(sel.size)} from your journal? You can undo this right after.</p>
   {/if}
@@ -134,6 +169,9 @@
     <button class="btn ghost" type="button" onclick={() => (open = false)}>Cancel</button>
     {#if mode === 'account'}
       <button class="btn primary" type="button" disabled={busy || !to.trim() || !!toProblem || to.trim() === from || usingFrom === 0} onclick={changeAccount}>Change in {n(usingFrom)}</button>
+    {:else if mode === 'tag'}
+      <button class="btn" type="button" disabled={busy || !tag.trim() || !!tagProblem} onclick={() => setTags(null)}>Remove tag</button>
+      <button class="btn primary" type="button" disabled={busy || !tag.trim() || !!tagProblem} onclick={() => setTags(value)}>Tag {n(sel.size)}</button>
     {:else if mode === 'delete'}
       <button class="btn danger" type="button" disabled={busy} onclick={remove}>Delete {n(sel.size)}</button>
     {/if}

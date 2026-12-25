@@ -2,19 +2,28 @@
   // When hledger can't find an included file, offer to upload it into the vault
   // at the path the include directive expects.
   import type { EngineError } from '$lib/contracts/engine';
-  import { isVaultFile } from '$lib/vault';
+  import { normalizePath } from '$lib/journal/close';
   import { app } from '../state/app.svelte';
+  import { href } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
 
   let { errors }: { errors: EngineError[] } = $props();
+
+  /** Does the path climb out of the folder that is open here? */
+  function above(path: string): boolean {
+    let depth = 0;
+    return path.split('/').some((p) => (depth += p === '..' ? -1 : p === '.' || p === '' ? 0 : 1) < 0);
+  }
 
   /** Missing include targets as vault paths ("2025/*.journal" stays a pattern). */
   const missing = $derived(
     errors.flatMap((e) => {
       const m = /No files were matched by: (.+)/.exec(e.message);
       if (!m) return [];
+      const written = m[1]!.trim();
       const dir = e.file?.includes('/') ? e.file.slice(0, e.file.lastIndexOf('/') + 1) : '';
-      return [{ pattern: (dir + m[1]!.trim()).replace(/^\.\//, ''), from: e.file ?? '' }];
+      const full = /^[/~]/.test(written);
+      return [{ pattern: full ? written : normalizePath(dir + written), from: e.file ?? '', far: full ? 'full' : above(dir + written) ? 'above' : '' }];
     }),
   );
 
@@ -30,7 +39,6 @@
     const next = { ...base };
     for (const f of list) {
       const path = glob || list.length > 1 ? dir + f.name : pattern;
-      if (!isVaultFile(path)) continue;
       next[path] = await f.text();
     }
     try {
@@ -51,9 +59,13 @@
       {#each missing as m (m.pattern)}
         <li>
           <span class="mono">{m.pattern}</span>{#if m.from}<small class="muted"> (included by {m.from})</small>{/if}
-          <label class="btn small">Choose file{isGlob(m.pattern) ? 's' : ''}
-            <input class="sr-only" type="file" multiple={isGlob(m.pattern)} onchange={(e) => upload(m.pattern, e.currentTarget)} />
-          </label>
+          {#if m.far}
+            <p class="far">{#if m.far === 'full'}This is a full path, which only works on the computer it was written for. Change it to where the file is from <a href={href('files', m.from)}>{m.from || 'your journal'}</a>, such as <code>include {m.pattern.split('/').pop()}</code>. That works here and on the command line.{:else}This is above the folder you opened. Open the folder that holds everything, and choose the main journal in Settings.{/if}</p>
+          {:else}
+            <label class="btn small">Choose file{isGlob(m.pattern) ? 's' : ''}
+              <input class="sr-only" type="file" multiple={isGlob(m.pattern)} onchange={(e) => upload(m.pattern, e.currentTarget)} />
+            </label>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -66,5 +78,6 @@
   ul { list-style: none; margin: 8px 0 0; padding: 0; }
   li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
   li .btn { margin-left: auto; cursor: pointer; }
+  .far { flex-basis: 100%; margin: 0; font-size: var(--fs-s); }
   small { font-size: var(--fs-xs); }
 </style>

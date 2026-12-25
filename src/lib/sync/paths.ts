@@ -1,20 +1,13 @@
 // Which files take part in sync, and small path helpers shared by providers.
 
-/** Extensions hledger journals and their companions use. */
-export const SYNC_EXTENSIONS = ['.journal', '.hledger', '.ledger', '.j', '.rules', '.csv', '.prices', '.timeclock', '.timedot'];
-
-const EXT = new RegExp(`(?:${SYNC_EXTENSIONS.map((e) => e.replace('.', '\\.')).join('|')})$`, 'i');
+import { isLedgerFile } from '$lib/vault/names';
 
 /**
  * A vault-relative path is synced when it has a journal-ish extension and no
  * folder on the way is hidden (`.git/`, `.trash/`, …). Hidden *files* such as
  * `.private.journal` are allowed: only folders are excluded.
  */
-export function syncable(path: string): boolean {
-  if (!EXT.test(path) && path !== 'hledger.conf' && path !== '.hledger.conf') return false;
-  const parts = path.split('/');
-  return !parts.slice(0, -1).some((part) => part.startsWith('.'));
-}
+export const syncable = isLedgerFile;
 
 /** Normalise a vault-relative path: forward slashes, no leading `./` or `/`, no empty segments. */
 export function normalizePath(path: string): string {

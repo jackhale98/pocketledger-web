@@ -4,7 +4,7 @@
 
 import { RemoteConflict, RemoteNotFound, type RemoteEntry, type SyncProvider } from '$lib/contracts/storage';
 import { assertVaultPath } from '$lib/sync/paths';
-import { isVaultFile, snapshotRevision } from '$lib/vault';
+import { collectFiles, snapshotRevision } from '$lib/vault';
 
 /** The browser wants the person to allow access again (it forgets after a restart). */
 export class FolderPermissionError extends Error {
@@ -36,20 +36,20 @@ export class FolderProvider implements SyncProvider {
     return !p.requestPermission || (await p.requestPermission({ mode: 'readwrite' })) === 'granted';
   }
 
-  /** Every journal, rules and CSV file, except in hidden folders. */
+  /** The files that belong to the journal, except in hidden folders. */
   async files(): Promise<Record<string, string>> {
     if (!(await this.allowed())) throw new FolderPermissionError();
-    const out: Record<string, string> = {};
+    const found = new Map<string, FileSystemFileHandle>();
     const walk = async (d: FileSystemDirectoryHandle, prefix: string) => {
       for await (const [name, entry] of (d as unknown as Entries).entries()) {
         const path = prefix + name;
         if (entry.kind === 'directory') {
           if (!name.startsWith('.') && name !== 'node_modules') await walk(entry as FileSystemDirectoryHandle, path + '/');
-        } else if (isVaultFile(path)) out[path] = await (await (entry as FileSystemFileHandle).getFile()).text();
+        } else found.set(path, entry as FileSystemFileHandle);
       }
     };
     await walk(this.dir, '');
-    return out;
+    return collectFiles([...found.keys()], async (p) => (await found.get(p)!.getFile()).text());
   }
 
   async list(): Promise<RemoteEntry[]> {

@@ -49,6 +49,7 @@ import {
 } from '$lib/contracts/storage';
 import { keepRemoved, updateFile } from './local';
 import { hasConflictMarkers, merge3 } from './merge';
+import { namedByInclude } from '../journal/close';
 import { pool, syncable } from './paths';
 
 export type ValidateHook = (
@@ -156,7 +157,7 @@ export class VaultSyncEngine implements SyncEngine {
   syncIfChanged(vault: VaultRecord, provider: SyncProvider): Promise<SyncResult | null> {
     return this.#serial(vault.id, async () => {
       const files = await this.store.listFiles(vault.id);
-      const pending = files.some((f) => f.dirty && this.#include(f.path));
+      const pending = files.some((f) => f.dirty);
       const token = await provider.revision();
       const known = await this.store.getSetting<string>(REVISION_KEY(vault.id));
       if (!pending && !vault.conflicted && known !== undefined && token === known) return null;
@@ -253,31 +254,34 @@ export class VaultSyncEngine implements SyncEngine {
       this.store.listFiles(vault.id),
       provider.list(),
     ]);
-    const local = new Map(stored.filter((f) => this.#include(f.path)).map((f) => [f.path, f]));
+    const local = new Map(stored.map((f) => [f.path, f]));
 
     // Remote paths, spelled the way this vault already spells them (Dropbox ignores case).
     const spelling = new Map<string, string>();
     if (hints.caseInsensitive) for (const p of local.keys()) spelling.set(p.toLowerCase(), p);
+    /** Everything on the remote; `remote` is the part that belongs to the journal. */
+    const listed = new Map<string, string>();
     const remote = new Map<string, string>();
     /** Local spelling → the remote's own spelling, for downloads. */
     const remoteName = new Map<string, string>();
     for (const e of listing) {
       const path = hints.caseInsensitive ? (spelling.get(e.path.toLowerCase()) ?? e.path) : e.path;
-      if (!this.#include(path)) continue;
-      remote.set(path, e.rev);
+      listed.set(path, e.rev);
       remoteName.set(path, e.path);
+      if (this.#include(path) || local.has(path)) remote.set(path, e.rev);
     }
 
     const synced = [...local.values()].filter((f) => f.baseRev !== null && !f.deleted);
     if (synced.length && !synced.some((f) => remote.has(f.path))) throw new RemoteGone(synced.length);
 
     // ------------------------------------------------------------ download
-    const paths = [...new Set([...local.keys(), ...remote.keys()])].sort();
-    const needs = paths.filter((p) => remote.has(p) && remote.get(p) !== local.get(p)?.baseRev);
     const downloaded = new Map<string, Remote>();
     let done = 0;
-    this.#progress(vault.id, 'downloading', needs.length ? 0 : 1);
-    await pool(needs, this.#opts.concurrency ?? 6, async (path) => {
+    let wanted = 0;
+    const download = (needs: string[]) => {
+      wanted += needs.length;
+      this.#progress(vault.id, 'downloading', wanted ? done / wanted : 1);
+      return pool(needs, this.#opts.concurrency ?? 6, async (path) => {
       try {
         const r = await provider.read(remoteName.get(path) ?? path);
         downloaded.set(path, { text: r.text, rev: r.rev || remote.get(path)! });
@@ -287,8 +291,23 @@ export class VaultSyncEngine implements SyncEngine {
         again = true;
       }
       done += 1;
-      this.#progress(vault.id, 'downloading', done / needs.length);
-    });
+      this.#progress(vault.id, 'downloading', done / wanted);
+      });
+    };
+    const changed = (p: string) => remote.get(p) !== local.get(p)?.baseRev;
+    await download([...remote.keys()].filter(changed).sort());
+    // An `include` line may name a file whatever its ending (`include prices.db`), and that file may include others.
+    for (;;) {
+      const texts: Record<string, string> = {};
+      for (const f of stored) if (!f.deleted) texts[f.path] = f.text;
+      for (const [p, r] of downloaded) texts[p] = r.text;
+      const named = namedByInclude(texts);
+      const more = [...listed.keys()].filter((p) => !remote.has(p) && named(p)).sort();
+      if (!more.length) break;
+      for (const p of more) remote.set(p, listed.get(p)!);
+      await download(more.filter(changed));
+    }
+    const paths = [...new Set([...local.keys(), ...remote.keys()])].sort();
 
     // ---------------------------------------------------------------- plan
     const plans: Plan[] = [];

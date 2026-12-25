@@ -37,7 +37,7 @@
 
   const csvFiles = $derived(Object.keys(app.files).filter((f) => /\.(csv|tsv|ssv)$/i.test(f)));
   const rulesFiles = $derived(Object.keys(app.files).filter((f) => f.toLowerCase().endsWith('.rules')));
-  const journalFiles = $derived(app.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f)));
+  const journalFiles = $derived(app.entryFiles);
   const csvName = $derived(uploaded ? `import/${uploaded.name}` : csvPath);
   const csvText = $derived(uploaded?.text ?? (csvPath ? app.files[csvPath] : undefined));
   /** Until the preview catches up with an edit, nothing can be added. */

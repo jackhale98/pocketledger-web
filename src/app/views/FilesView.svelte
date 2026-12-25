@@ -1,10 +1,10 @@
 <script lang="ts">
   // Vault files: browse, view with line numbers, edit as text (validated by hledger before saving).
   import type { EngineError } from '$lib/contracts/engine';
-  import { makeSnapshot, isVaultFile } from '$lib/vault';
+  import { chosenTexts } from '../lib/chosen';
+  import { makeSnapshot, isJournalFile, isLedgerFile } from '$lib/vault';
   import { deleteFile, renameFile } from '$lib/journal/files';
-  import { isIncluded } from '$lib/journal/close';
-  import { assertVaultPath, forgetRemoved, removedFiles } from '$lib/sync';
+    import { assertVaultPath, forgetRemoved, removedFiles } from '$lib/sync';
   import { app, SaveError } from '../state/app.svelte';
   import { href, router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
@@ -91,7 +91,7 @@
   async function create() {
     const name = newName.trim().replace(/^\/+/, '');
     if (!name || app.files[name] != null) return;
-    if (!isVaultFile(name)) {
+    if (!isLedgerFile(name)) {
       toasts.show('Use a journal, rules or CSV extension (.journal, .rules, .csv…)', { tone: 'error' });
       return;
     }
@@ -115,13 +115,14 @@
   let renameTo = $state('');
   let deleting = $state(false);
   const isRoot = $derived(file === app.vault?.rootFile);
-  const isJournal = (f: string) => /\.(journal|hledger|ledger|j|timeclock|timedot)$/i.test(f);
+  const isJournal = (f: string) => isJournalFile(f) || /\.(timeclock|timedot)$/i.test(f);
+  const ending = (f: string) => /\.[^./]+$/.exec(f)?.[0] ?? '';
   const entries = $derived((text ?? '').split('\n').filter((l) => /^\d/.test(l)).length);
   const renameProblem = $derived.by(() => {
     const to = renameTo.trim();
     if (!to || to === file) return '';
     if (app.files[to] != null) return 'There is already a file with this name.';
-    if (!isVaultFile(to)) return 'Keep a journal, rules or CSV ending, such as .journal.';
+    if (!isLedgerFile(to) && ending(to) !== ending(file)) return 'Keep a journal, rules or CSV ending, such as .journal.';
     try {
       assertVaultPath(to);
     } catch {
@@ -180,7 +181,7 @@
     await forgetRemoved(app.getStore()!, app.vault!.id, $state.snapshot(r));
     await loadRemoved();
   }
-  const unread = (f: string) => isJournal(f) && !!app.vault && !isIncluded(app.files, app.vault.rootFile, f);
+  const unread = (f: string) => isJournal(f) && !!app.vault && !app.filesRead.has(f);
   const size = (n: number) => (n < 1000 ? `${n} B` : `${Math.round(n / 1000).toLocaleString()} kB`);
   const files = $derived(Object.keys(app.files).sort());
   let uploadDir = $state('');
@@ -192,16 +193,14 @@
     const base = app.files;
     const next = { ...base };
     const added: string[] = [];
-    for (const f of list) {
-      const path = (dir ? dir + '/' : '') + f.name;
-      if (!isVaultFile(path)) continue;
-      next[path] = await f.text();
+    const { files: texts, skipped } = await chosenTexts(list);
+    for (const [name, text] of Object.entries(texts)) {
+      const path = (dir ? dir + '/' : '') + name;
+      next[path] = text;
       added.push(path);
     }
-    if (!added.length) {
-      toasts.show('Choose .journal, .rules, .csv or .prices files', { tone: 'error' });
-      return;
-    }
+    if (skipped.length) toasts.show(`${skipped.join(', ')} ${skipped.length === 1 ? "isn't a text file" : "aren't text files"}`, { tone: 'error' });
+    if (!added.length) return;
     try {
       await app.commitFiles(next, `upload ${added.join(', ')}`, { base, skipValidation: app.loadErrors.length > 0 });
       toasts.show(`Added ${added.join(', ')}`, { tone: 'ok' });

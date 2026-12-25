@@ -1,11 +1,13 @@
 // Two sets of books, closed years and lot tracking, with hledger doing the sums.
 import { describe, expect, it } from 'vitest';
 import { hasWasm, makeEngine, snapshot } from '../helpers/engine';
-import { bookFilter, closingFilter, guessBooks, scoped } from '../../src/app/lib/books';
+import { bookChoices, bookFilter, closingFilter, guessSets, readBooks, scoped, tagValues } from '../../src/app/lib/books';
 import { soldWithoutLots, trackLots, type Holding } from '../../src/app/lib/holdings';
+import type { Books } from '../../src/lib/contracts/storage';
 import type { MixedAmount } from '../../src/lib/contracts/amount';
 
-const BOOKS = { name: 'Business', other: 'Personal', words: ['business'] };
+// As saved before tags and queries: these keep working, and mean the same.
+const BOOKS = readBooks({ name: 'Business', other: 'Personal', words: ['business'] });
 const J = `2026-01-01 * Opening
     assets:checking   $1000
     equity:opening
@@ -39,15 +41,15 @@ async function load(text: string) {
 describe.skipIf(!hasWasm)('books in one journal', () => {
   it('every entry is in exactly one set, by account or by tag', async () => {
     const e = await load(J);
-    const names = async (book: 'named' | 'other') => (await scoped(e, bookFilter(BOOKS, book)).transactions()).map((t) => t.description);
-    expect(await names('named')).toEqual(['Client', 'Kit', 'Train to client']);
-    const is = async (book: '' | 'named' | 'other') => show((await scoped(e, bookFilter(BOOKS, book)).incomeStatement({})).totals.total);
-    expect(await is('named')).toBe('625 $');
+    const names = async (book: string) => (await scoped(e, bookFilter(BOOKS, book)).transactions()).map((t) => t.description);
+    expect(await names('=Business')).toEqual(['Client', 'Kit', 'Train to client']);
+    const is = async (book: string) => show((await scoped(e, bookFilter(BOOKS, book)).incomeStatement({})).totals.total);
+    expect(await is('=Business')).toBe('625 $');
     expect(await is('other')).toBe('-40 $');
     expect(await is('')).toBe('585 $');
   });
   it('a query and a book both apply', async () => {
-    const e = scoped(await load(J), bookFilter(BOOKS, 'named'));
+    const e = scoped(await load(J), bookFilter(BOOKS, '=Business'));
     expect((await e.transactions({ query: ['acct:travel'] })).map((t) => t.description)).toEqual(['Train to client']);
     expect((await e.transactions({ query: ['acct:food'] })).length).toBe(0);
   });
@@ -56,9 +58,74 @@ describe.skipIf(!hasWasm)('books in one journal', () => {
     expect(scoped(e, [])).not.toBe(scoped(e, []));
   });
   it('suggests books only where a journal already has them', () => {
-    const acc = (name: string) => ({ name }) as Parameters<typeof guessBooks>[0][number];
-    expect(guessBooks([acc('expenses:Freelance:travel')])?.words).toEqual(['freelance']);
-    expect(guessBooks([acc('expenses:food')])).toBeNull();
+    const acc = (name: string) => ({ name }) as Parameters<typeof guessSets>[0][number];
+    expect(guessSets([acc('expenses:Freelance:travel')])).toEqual([{ name: 'Business', query: 'acct:freelance' }]);
+    expect(guessSets([acc('expenses:food')])).toEqual([]);
+  });
+});
+
+// A journal by someone else, with their own tags and account names.
+const OWN = `account Aktiva:Bank       ; type: C
+account Einnahmen         ; type: R
+account Ausgaben          ; type: X
+account Ausgaben:Firma    ; entity: acme
+
+2026-01-01 * Client | invoice 1
+    Aktiva:Bank     100 EUR
+    Einnahmen
+
+2026-01-02 * Shop  ; entity: ACME, client: Big "Co" (UK)
+    Ausgaben:Essen   10 EUR
+    Aktiva:Bank
+
+2026-01-03 * Mixed
+    Ausgaben:Essen   20 EUR  ; entity: home
+    Ausgaben:Kit     5 EUR   ; entity: acme
+    Aktiva:Bank
+
+2026-01-04 * Firm thing
+    Ausgaben:Firma   7 EUR
+    Aktiva:Bank
+
+2026-01-05 * (X-1) Both  ; billable:
+    Ausgaben:Essen   3 EUR
+    Aktiva:Bank
+`;
+
+describe.skipIf(!hasWasm)('any tag or query', () => {
+  const look = async (books: Books) => {
+    const e = await load(OWN);
+    const choices = bookChoices(books, books.tag ? (await tagValues(e, books.tag))! : []);
+    const out: Record<string, { entries: string[]; net: string }> = {};
+    for (const c of choices) {
+      const v = scoped(e, bookFilter(books, c.id));
+      out[c.name] = { entries: (await v.transactions()).map((t) => t.description), net: show((await v.incomeStatement({})).totals.total) };
+    }
+    return out;
+  };
+  it('a tag: a part for each value, on entries, lines or accounts', async () => {
+    expect(await look({ tag: 'entity', other: '' })).toEqual({
+      ACME: { entries: ['Shop', 'Mixed', 'Firm thing'], net: '-22 EUR' },
+      home: { entries: ['Mixed'], net: '-20 EUR' },
+      'No entity': { entries: ['Client | invoice 1', 'Both'], net: '97 EUR' },
+    });
+  });
+  it('a tag without values, and a value full of punctuation', async () => {
+    expect(await look({ tag: 'billable', other: 'The rest' })).toMatchObject({ billable: { entries: ['Both'] }, 'The rest': { net: '58 EUR' } });
+    expect(Object.entries(await look({ tag: 'client', other: '' }))[0]).toEqual(['Big "Co" (UK)', { entries: ['Shop'], net: '-10 EUR' }]);
+  });
+  it('named queries, with and, or and not, and everything else', async () => {
+    const sets = [
+      { name: 'Kit', query: 'acct:kit or acct:firma' },
+      { name: 'Food', query: 'acct:essen not:tag:entity' },
+      { name: 'In', query: 'desc:"invoice 1"' },
+    ];
+    expect(await look({ sets, other: '' })).toEqual({
+      Kit: { entries: ['Mixed', 'Firm thing'], net: '-12 EUR' },
+      Food: { entries: ['Both'], net: '-3 EUR' },
+      In: { entries: ['Client | invoice 1'], net: '100 EUR' },
+      'Everything else': { entries: ['Shop'], net: '-30 EUR' },
+    });
   });
 });
 

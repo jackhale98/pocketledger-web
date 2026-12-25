@@ -31,5 +31,5 @@ export {
   type MergeResult,
 } from './merge';
 export { rebase, type Files, type RebaseConflict, type Rebased } from './rebase';
-export { assertVaultPath, normalizePath, pool, SYNC_EXTENSIONS, syncable } from './paths';
+export { assertVaultPath, normalizePath, pool, syncable } from './paths';
 export { nextCheckDelay, saveDataOn, SyncScheduler, type SchedulerOptions } from './schedule';

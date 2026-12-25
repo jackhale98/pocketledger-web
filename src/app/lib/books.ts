@@ -1,32 +1,59 @@
-// Business and personal in one journal: which postings belong to which, as hledger queries.
+// Parts of one journal to look at on their own (business and personal, two companies, a rented flat),
+// as hledger queries: by the values of a tag, or by any queries the person writes.
 import type { Books } from '$lib/contracts/storage';
 import type { MixedAmount } from '$lib/contracts/amount';
 import type { AccountInfo, Engine, QueryOpts, Txn } from '$lib/contracts/engine';
+import { noneOf, parseQuery } from '$lib/engine/args';
 import { sumMixed } from '$lib/engine/decimal';
 
-/** Which set of books is on screen: everything, the named one, or the rest. */
-export type Book = '' | 'named' | 'other';
+/** Which set is on screen: '' everything, 'other' what no set has, or '=' and a tag value or a set's name. */
+export type Book = string;
 
-const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Text as a regular expression that matches just it (hledger ignores capitals). A quote can't be written in every query, so any character stands for it. */
+const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/"/g, '.');
 
-/** Postings whose account has one of the words as a part (`expenses:business:travel`), or that carry it as a tag. */
-function namedQuery(books: Books): string {
-  const words = books.words.map((w) => w.trim().replace(/"/g, '')).filter(Boolean).map(esc);
-  if (!words.length) return 'acct:^$ OR tag:^$';
-  const any = words.length > 1 ? `(${words.join('|')})` : words[0]!;
-  return `acct:"(^|:)${any}(:|$)" OR tag:"^${any}$"`;
+/** Books as they are now: records from before tags and queries named one set by words. */
+export function readBooks(b: Books | null | undefined): Books | null {
+  if (!b) return null;
+  if (b.tag || b.sets || !b.words) return b;
+  const words = b.words.map((w) => w.trim()).filter(Boolean).map(esc);
+  const any = words.length > 1 ? `(${words.join('|')})` : words[0];
+  return { other: b.other, sets: any ? [{ name: b.name || 'Business', query: `acct:"(^|:)${any}(:|$)" or tag:"^${any}$"` }] : [] };
 }
 
-export function bookFilter(books: Books | null | undefined, book: Book): string[] {
+/** The hledger query for one set. */
+export function bookFilter(books: Books | null, book: Book): string[] {
   if (!books || !book) return [];
-  return book === 'named' ? [`expr:${namedQuery(books)}`] : [`expr:not (${namedQuery(books)})`];
+  if (books.tag) {
+    const tag = `tag:^${esc(books.tag)}$`;
+    return book === 'other' ? [`not:${tag}`] : [`${tag}=^${esc(book.slice(1))}$`];
+  }
+  const sets = (books.sets ?? []).map((s) => ({ name: s.name, query: parseQuery(s.query) }));
+  return book === 'other' ? noneOf(sets.map((s) => s.query)) : (sets.find((s) => `=${s.name}` === book)?.query ?? []);
 }
 
-/** Words commonly used for business accounts that this journal already uses. */
-export function guessBooks(accounts: AccountInfo[]): Books | null {
+/** What the menu offers after "Everything". `values` are the tag's values in this journal. */
+export function bookChoices(books: Books | null, values: string[]): { id: Book; name: string }[] {
+  if (!books) return [];
+  const sets = books.tag ? values.map((v) => ({ id: `=${v}`, name: v || books.tag! })) : (books.sets ?? []).filter((s) => s.query.trim()).map((s) => ({ id: `=${s.name}`, name: s.name }));
+  return sets.length ? [...sets, { id: 'other', name: books.other || (books.tag ? `No ${books.tag}` : 'Everything else') }] : [];
+}
+
+/** The values a tag has in this journal, on entries, lines or accounts ('' is the tag on its own); null when hledger can't say. */
+export async function tagValues(engine: Engine, tag: string): Promise<string[] | null> {
+  const r = await engine.raw(['tags', `^${esc(tag)}$`, '--values', '--empty']);
+  if (r.code !== 0) return null;
+  if (!r.stdout) return [];
+  const seen = new Map<string, string>();
+  for (const v of r.stdout.replace(/\n$/, '').split('\n')) if (!seen.has(v.trim().toLowerCase())) seen.set(v.trim().toLowerCase(), v.trim());
+  return [...seen.values()];
+}
+
+/** Queries for business accounts this journal already uses, to start from. */
+export function guessSets(accounts: AccountInfo[]): { name: string; query: string }[] {
   const parts = new Set(accounts.flatMap((a) => a.name.toLowerCase().split(':')));
   const words = ['business', 'biz', 'freelance', 'freelancing', 'consulting', 'company', 'studio', 'selfemployed', 'self-employed', 'llc', 'ltd'].filter((w) => parts.has(w));
-  return words.length ? { name: 'Business', other: 'Personal', words } : null;
+  return words.length ? [{ name: 'Business', query: words.map((w) => `acct:${w}`).join(' ') }] : [];
 }
 
 const REPORTS = ['periodicBalance', 'balanceSheet', 'incomeStatement', 'cashFlow', 'budget'] as const;
