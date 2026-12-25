@@ -20,7 +20,7 @@ import type {
   VaultSnapshot,
 } from '../contracts/engine';
 import type { AmountStyle } from '../contracts/amount';
-import { queryArgs, isReadOnlyCommand, accountQuery } from './args';
+import { queryArgs, consoleCommand, accountQuery } from './args';
 import { VAULT_ROOT, type EngineBackend } from './backend';
 import { parseHledgerJson } from './decode/json';
 import { decodeErrors } from './decode/errors';
@@ -169,7 +169,10 @@ export class HledgerEngine implements Engine {
     // `opts.query` narrows the account's postings; as a plain extra term an `acct:` in it would add accounts.
     const { query = [], filters = [], ...rest } = opts;
     const args = account ? { ...rest, query: [accountQuery(account)], filters: [query, ...filters] } : opts;
-    return decodeRegister(await this.json<HRegisterRow[]>(['register', ...queryArgs(args)]));
+    // hledger 2 hides postings whose amount is zero (a balance assertion or an opening
+    // `$0`) unless -E is given. With an interval, -E would also add empty periods.
+    const empty = opts.empty || opts.period?.interval ? [] : ['-E'];
+    return decodeRegister(await this.json<HRegisterRow[]>(['register', ...empty, ...queryArgs(args)]));
   }
 
   async balance(opts: QueryOpts & { tree?: boolean } = {}): Promise<BalanceReport> {
@@ -252,11 +255,10 @@ export class HledgerEngine implements Engine {
 
   async raw(args: string[]): Promise<RawResult> {
     const cleaned = args[0] === 'hledger' ? args.slice(1) : args;
-    if (!isReadOnlyCommand(cleaned))
-      return { code: 2, stdout: '', stderr: 'This command can change files or reach the network, so it is not available here.' };
-    if (cleaned.some((a) => a === '-f' || a.startsWith('--file')))
-      return { code: 2, stdout: '', stderr: 'The console always reads the open vault; -f is not needed.' };
-    return this.exec([...this.rootArgs(), ...cleaned]);
+    const c = consoleCommand(cleaned);
+    if ('refused' in c) return { code: 2, stdout: '', stderr: c.refused };
+    // `help` takes no journal options.
+    return this.exec(/^h(e|elp?)?$/.test(c.args[0] ?? '') ? c.args : [...this.rootArgs(), ...c.args]);
   }
 
   async version(): Promise<EngineVersion> {

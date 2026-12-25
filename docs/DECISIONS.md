@@ -33,6 +33,8 @@ built (`engine/hledger-wasm`, `engine.yml`); switch when its goldens pass.
 
 ## D-002 Engine artifact provenance **(deviation)**
 
+*(Superseded by D-033: the CLI module is now built here as well.)*
+
 **Context.** §5.1 says the artifact is a GitHub Release asset of this
 repository, produced by `engine.yml`. This session could not create releases
 or run the multi-hour GHC toolchain build in CI.
@@ -137,6 +139,8 @@ balance assertion is appended on the statement date.
 
 ## D-015 Hosting the reactor artifact
 
+*(Now `engine-v2.0.2`, with the CLI module too: see D-033.)*
+
 The reactor `.wasm` and its JSFFI glue are published by `engine.yml` as the
 GitHub release `engine-v1.52.4` and pinned in `engine/wasm.lock` by URL and
 sha256 (`d0b16752…`). CI builds are byte-reproducible run to run; a local
@@ -157,7 +161,7 @@ negative left-side amounts are written `$-12.50`, as `hledger print` does.
 - Cached reports from the previous session while the engine starts (§10):
   the reactor starts in ~0.5 s, so this was deprioritised.
 - Lighthouse scores were not measured in this environment; the bundle budget
-  (96 KB gzip of 250 KB) and axe checks run in CI.
+  (96 KB gzip then; see D-035) and axe checks run in CI.
 - WebKit e2e runs in CI only (no WebKit in the dev container).
 - OneDrive / WebDAV (§8.2 later), GitHub OAuth sign-in UI (the worker and
   `src/lib/auth` support it; the app currently uses a personal access token).
@@ -218,7 +222,7 @@ runs hledger with `--no-conf` (D-010), so rules were silently ignored. Now each
 journal has an auto-posting rule, plus an allow-list of general (input) options
 from the vault's `hledger.conf` / `.hledger.conf` — `--auto`,
 `--infer-market-prices`, `--infer-costs`, `--infer-equity`, `-I`, `--strict`,
-`--alias`. Report-shaping options in the conf (`-V`, `--tree`, command sections)
+`--alias`, and since D-033 `--ignore-lots`. Report-shaping options in the conf (`-V`, `--tree`, command sections)
 are ignored so decoders keep working; the app's own controls cover those.
 `hledger.conf` now syncs and imports with the vault (it is not passed to hledger).
 
@@ -328,3 +332,73 @@ the reverse) with one highlighter yellow for "look here", green and red only for
 money in and trouble. Accounts show the shortest name that is unique; the full name
 is a setting and in every tooltip. Charts use the text colour first and a second
 hue only when there are two things to tell apart.
+
+## D-033 hledger 2.0.2
+
+**Context.** hledger 2 adds lot tracking, realised gains, a `holdings` report,
+`assert` rules and more CSV rules, and parses about twice as fast. It also
+changes some results and rejects some journals that 1.52.4 accepted.
+
+**Decision.** The engine is hledger 2.0.2 (tag `hledger-2.0.2`, commit
+`0e791eb6`), unmodified.
+
+- **One build for both modules.** The fallback CLI module used to be a
+  third-party build of 1.52.4 (D-002). It would have shown different numbers, or
+  rejected a journal the reactor accepts, so `build.sh` and `engine.yml` now
+  build and publish it from the same sources as the reactor. `fetch.sh` and the
+  app build only take files that match `wasm.lock`.
+- **No downloads.** `get` and `import --get` run scripts that download prices.
+  They can't work under WASI, and the console refuses them. The console's
+  denylist became an allowlist, so commands that a later hledger adds are refused
+  until someone lists them. The command is moved to the front before running:
+  hledger then runs the word that was checked, whatever options preceded it.
+- **`--ignore-lots` is allowed in `hledger.conf`** (D-022), because it is the way
+  back for journals whose sales hledger 2 rejects.
+- **Closing a year uses `--migrate --lots`.** Without `--lots`, the new year's
+  file is rejected on its own when a commodity is lot-tracked. Nothing changes
+  for journals without lots.
+- **Registers pass `-E`,** because hledger 2 hides postings of zero (such as a
+  bare balance assertion), which the app has always shown.
+- **Account types** gain `G` (gain, a kind of revenue), `U` (unrealised gain) and
+  `M` (imbalance), both kinds of equity. hledger infers them from names such as
+  `income:capital gains`. `MAIN_TYPE` maps them to the five main types.
+
+**Consequences for journals.**
+
+- *Rejected now:* a sale with a cost basis (`-5 X {$5}`) when the purchases
+  weren't recorded as lots, or more than was bought; account names with an empty
+  part (`a::b`); numbers that contradict a `decimal-mark` directive; unquoted
+  commodity symbols starting with `(` or `/`; Ledger-style `assert EXPR`; an
+  unmatched `end apply year`; CSV rules lines starting with `*`.
+- *Accepted now:* a sale `{cost} @ price` with a gain posting.
+- *Different:* a sale `{cost} @ price` without a gain posting gets one inferred
+  (to the account of type `G`, or `revenues:gain`); cost (`-B`) of a lot-tracked
+  commodity is the cost of the lots still held (D-024 described 1.52.4's figure);
+  `roi`'s IRR and TWR differ slightly; inferred amounts no longer set a
+  commodity's display precision.
+- Investments bought and sold with `@` only, without a `lots:` tag, behave as
+  before.
+
+Goldens were regenerated from the native 2.0.2 binary; `example.hledger` runs
+with `--ignore-lots` there.
+
+## D-034 Lots, gains and closing a year
+
+**Context.** With `lots:` on a commodity, hledger 2 follows each purchase and
+works out the gain of a sale. It checks balance assertions before that step, so
+the `= $0` that `close --retain` puts on the gains account fails whenever a sale
+leaves its gain blank, and the whole entry would be refused.
+
+**Decision.** The app writes hledger's closing entry as printed, minus that one
+assertion (accounts of type `G`). Investments shows realised gains from
+`holdings` for commodities that track lots, and nothing where hledger doesn't
+know them. The demo tracks lots and leaves its sale's gain to hledger, so the
+tests cover this path.
+
+## D-035 Bundle budget
+
+The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 270 KB in
+all and, new, 200 KB for what opening the app loads; `npm run size` checks both.
+The git library (73 KB) is only for repositories reached through a proxy. It used
+to load at every start, because `$lib/git`'s index re-exports it; the app now
+imports the modules it needs directly, and start went from 255 KB to 183 KB.

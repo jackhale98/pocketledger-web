@@ -5,7 +5,7 @@ export function decodeAccountTypes(stdout: string): { name: string; type: Accoun
   const out: { name: string; type: AccountType | null }[] = [];
   for (const raw of stdout.split(/\r?\n/)) {
     if (!raw.trim()) continue;
-    const m = /^(.*?)\s*(?:;\s*type:\s*([ALERXCV]))?\s*$/.exec(raw);
+    const m = /^(.*?)\s*(?:;\s*type:\s*([ALERXCVGUM]))?\s*$/.exec(raw);
     if (!m) continue;
     out.push({ name: m[1]!.trim(), type: (m[2] as AccountType | undefined) ?? null });
   }

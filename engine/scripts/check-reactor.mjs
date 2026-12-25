@@ -10,7 +10,8 @@
 // code must be identical. Then times compile/instantiate/first call and warm
 // calls, and reports memory.
 //
-// Native default: $HLEDGER_NATIVE or /home/user/dl/native/hledger.
+// Native default: $HLEDGER_NATIVE or /home/user/dl/native2/hledger. It must be the version
+// wasm.lock pins.
 
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -25,9 +26,10 @@ const opt = (k, d) => {
   const i = argv.indexOf(k);
   return i >= 0 ? argv[i + 1] : d;
 };
-const native = opt('--native', process.env.HLEDGER_NATIVE ?? '/home/user/dl/native/hledger');
+const native = opt('--native', process.env.HLEDGER_NATIVE ?? '/home/user/dl/native2/hledger');
 const runs = Number(opt('--runs', 15));
 const jsonOut = opt('--json', null);
+const version = /^hledger_version = "(.*)"$/m.exec(readFileSync(new URL('../wasm.lock', import.meta.url), 'utf8'))[1];
 const wasmPath = opt('--wasm', defaults.wasm);
 const jsffiPath = opt('--jsffi', defaults.jsffi);
 
@@ -51,6 +53,14 @@ const files = {
   'unordered.journal': '2025-02-01 b\n    a  $1\n    b\n\n2025-01-01 a\n    a  $1\n    b\n',
   'unordered-bad-assertion.journal':
     '2025-02-01 b\n    a  $1 = $1\n    b\n\n2025-01-01 a\n    a  $1 = $5\n    b\n',
+  'assert.journal':
+    'assert none daily  type:A balance:<0\n\n2025-01-01 open\n    assets:cash  $10\n    equity\n\n2025-01-02 spend\n    expenses  $30\n    assets:cash\n',
+  'oversold.journal':
+    'commodity 1.0 VTI  ; lots:\n\n2025-01-01 buy\n    assets:broker  1 VTI @ $100\n    assets:cash\n\n2025-01-02 sell\n    assets:broker  -2 VTI @ $110\n    assets:cash\n',
+  'unordered-lots.journal':
+    'commodity 1.0 VTI  ; lots:\n\n2025-02-01 sell\n    assets:broker  -2 VTI @ $110\n    assets:cash\n\n2025-01-01 buy\n    assets:broker  1 VTI @ $100\n    assets:cash\n',
+  'bank2.csv': 'date,description,amount\n2025-01-03,Coffee shop,-4.50\n',
+  'bank2.csv.rules': 'skip 1\nfields date, description, amount\ncurrency $\naccount1 assets:bank\nif description coffee\n  account2 expenses:coffee\n',
   'main.journal': 'include sub/included.journal\n\n2025-03-01 top\n    expenses:misc  $5\n    assets:cash\n',
   'sub/included.journal': '2025-02-01 inner\n    assets:cash  $100\n    equity:opening\n',
 };
@@ -58,34 +68,39 @@ spawnSync('mkdir', ['-p', join(vaultDir, 'sub')]);
 for (const [name, text] of Object.entries(files)) writeFileSync(join(vaultDir, name), text);
 
 const V = (f) => `/vault/${f}`;
+// example.hledger sells with a {cost} for commodities whose purchases aren't tracked as lots,
+// which hledger 2 rejects unless told to ignore lots.
 const EX = V('example.hledger');
+const IL = '--ignore-lots';
+const LOTS = V('lots.journal');
+const AT = ['--today', '2026-07-01'];
 const BUDGET = V('sample-with-budget.journal');
 
 // [label, args, required?]  required = part of the acceptance list
 const cases = [
-  ['print -O json', ['-f', EX, 'print', '-O', 'json'], true],
-  ['bs -O json', ['-f', EX, 'bs', '-O', 'json'], true],
-  ['is -M -O json', ['-f', EX, 'is', '-M', '-O', 'json'], true],
-  ['cf -O json', ['-f', EX, 'cf', '-O', 'json'], true],
-  ['bal -O json', ['-f', EX, 'bal', '-O', 'json'], true],
+  ['print -O json', ['-f', EX, IL, 'print', '-O', 'json'], true],
+  ['bs -O json', ['-f', EX, IL, 'bs', '-O', 'json'], true],
+  ['is -M -O json', ['-f', EX, IL, 'is', '-M', '-O', 'json'], true],
+  ['cf -O json', ['-f', EX, IL, 'cf', '-O', 'json'], true],
+  ['bal -O json', ['-f', EX, IL, 'bal', '-O', 'json'], true],
   ['bal --budget -M -O json (budget)', ['-f', BUDGET, 'bal', '--budget', '-M', '-O', 'json'], true],
-  ['bal -X USD -O json', ['-f', EX, 'bal', '-X', 'USD', '-O', 'json'], true],
+  ['bal -X USD -O json', ['-f', EX, IL, 'bal', '-X', 'USD', '-O', 'json'], true],
   // extra coverage
-  ['print -O json date:2025', ['-f', EX, 'print', '-O', 'json', 'date:2025']],
-  ['bs (text)', ['-f', EX, 'bs']],
-  ['is -M (text)', ['-f', EX, 'is', '-M']],
-  ['reg -O csv', ['-f', EX, 'reg', '-O', 'csv']],
-  ['bal -M --tree', ['-f', EX, 'bal', '-M', '--tree']],
-  ['bal -V -O json', ['-f', EX, 'bal', '-V', '-O', 'json']],
-  ['stats', ['-f', EX, 'stats']],
-  ['accounts --tree', ['-f', EX, 'accounts', '--tree']],
-  ['flags before command', ['-f', EX, '-M', 'is', '-O', 'json']],
+  ['print -O json date:2025', ['-f', EX, IL, 'print', '-O', 'json', 'date:2025']],
+  ['bs (text)', ['-f', EX, IL, 'bs']],
+  ['is -M (text)', ['-f', EX, IL, 'is', '-M']],
+  ['reg -O csv', ['-f', EX, IL, 'reg', '-O', 'csv']],
+  ['bal -M --tree', ['-f', EX, IL, 'bal', '-M', '--tree']],
+  ['bal -V -O json', ['-f', EX, IL, 'bal', '-V', '-O', 'json']],
+  ['stats', ['-f', EX, IL, 'stats']],
+  ['accounts --tree', ['-f', EX, IL, 'accounts', '--tree']],
+  ['flags before command', ['-f', EX, IL, '-M', 'is', '-O', 'json']],
   ['--forecast bal -M', ['-f', BUDGET, '--forecast=2025', 'bal', '-M', '-O', 'json']],
   ['--auto print', ['-f', BUDGET, '--auto', 'print', '-O', 'json']],
-  ['-I bs', ['-f', EX, '-I', 'bs', '-O', 'json']],
-  ['--alias bal', ['-f', EX, '--alias', '/^expenses/=spend', 'bal', '-O', 'json']],
-  ['--pivot bal', ['-f', EX, '--pivot', 'payee', 'bal', '-O', 'json']],
-  ['check ordereddates (ok)', ['-f', EX, 'check', 'ordereddates']],
+  ['-I bs', ['-f', EX, IL, '-I', 'bs', '-O', 'json']],
+  ['--alias bal', ['-f', EX, IL, '--alias', '/^expenses/=spend', 'bal', '-O', 'json']],
+  ['--pivot bal', ['-f', EX, IL, '--pivot', 'payee', 'bal', '-O', 'json']],
+  ['check ordereddates (ok)', ['-f', EX, IL, 'check', 'ordereddates']],
   ['csv + rules print -O json', ['-f', V('bank.csv'), '--rules', V('bank.csv.rules'), 'print', '-O', 'json']],
   ['include', ['-f', V('main.journal'), 'bal', '-O', 'json']],
   ['two -f files', ['-f', V('basic.journal'), '-f', V('multicurrency.journal'), 'bal']],
@@ -93,10 +108,40 @@ const cases = [
   ['comma_decimal bal', ['-f', V('comma_decimal.journal'), 'bal']],
   ['edge_cases print', ['-f', V('edge_cases.journal'), 'print']],
   ['--version', ['--version']],
+  // hledger 2: lots, holdings, assert, new output formats and queries
+  ['lots: check', ['-f', LOTS, 'check']],
+  ['lots: check lots', ['-f', LOTS, 'check', 'lots']],
+  ['lots: print', ['-f', LOTS, 'print']],
+  ['lots: print -x --lots -O json', ['-f', LOTS, 'print', '-x', '--lots', '-O', 'json']],
+  ['lots: bal --lots -O json', ['-f', LOTS, 'bal', '--lots', '-O', 'json']],
+  ['lots: bal -B', ['-f', LOTS, 'bal', '-B']],
+  ['lots: bal --gain -X $', ['-f', LOTS, 'bal', '--gain', '-X', '$', ...AT]],
+  ['lots: is (gain postings)', ['-f', LOTS, 'is']],
+  ['lots: bse', ['-f', LOTS, 'bse']],
+  ['lots: holdings', ['-f', LOTS, 'holdings', ...AT]],
+  ['lots: holdings --lots -O json', ['-f', LOTS, 'holdings', '--lots', '-O', 'json', ...AT]],
+  ['lots: holdings -O csv', ['-f', LOTS, 'holdings', '-O', 'csv', ...AT]],
+  ['lots: close --clopen --lots', ['-f', LOTS, 'close', '--clopen', '--lots', '-e', '2027-01-01']],
+  ['lots: --ignore-lots print', ['-f', LOTS, IL, 'print']],
+  ['lots: accounts --types', ['-f', LOTS, 'accounts', '--types']],
+  ['bal --budget --cumulative -M', ['-f', BUDGET, 'bal', '--budget', '--cumulative', '-M']],
+  ['bal --budget -Y', ['-f', BUDGET, 'bal', '--budget', '-Y']],
+  ['is not:tag:retain not:tag:clopen', ['-f', BUDGET, 'is', '-M', 'not:tag:retain', 'not:tag:clopen']],
+  ['bs -O html', ['-f', BUDGET, 'bs', '-O', 'html']],
+  ["expr:'acct:x AND acct:y'", ['-f', BUDGET, 'bal', 'expr:acct:expenses AND acct:dining']],
+  ['find:', ['-f', BUDGET, 'reg', 'find:rent']],
+  ['transactions', ['-f', BUDGET, 'transactions']],
+  ['activity -M', ['-f', BUDGET, 'activity', '-M']],
+  ['bal -X unknown commodity (warning)', ['-f', V('basic.journal'), 'bal', '-X', 'ZZZ']],
+  ['close --retain', ['-f', BUDGET, 'close', '--retain', '-e', '2027-01-01']],
+  ['prices --infer-market-prices', ['-f', LOTS, 'prices', '--infer-market-prices']],
+  ['roi', ['-f', V('investments.journal'), 'roi', '--inv', 'type:A', '--pnl', 'type:RX', '--value=end,$', '--infer-market-prices']],
+  ['csv "if FIELD PATTERN" rule', ['-f', V('bank2.csv'), 'print']],
+  ['help commands', ['help', 'commands']],
   // errors: same text on stderr, code 1
   ['ERR missing file', ['-f', V('nope.journal'), 'bal']],
-  ['ERR bad command', ['-f', EX, 'frobnicate']],
-  ['ERR bad flag', ['-f', EX, 'bal', '--no-such-flag']],
+  ['ERR bad command', ['-f', EX, IL, 'frobnicate']],
+  ['ERR bad flag', ['-f', EX, IL, 'bal', '--no-such-flag']],
   ['ERR failing assertion', ['-f', V('bad-assertion.journal'), 'bal']],
   ['ERR failing assertion, -I ok', ['-f', V('bad-assertion.journal'), '-I', 'bal']],
   ['ERR -I check assertions', ['-f', V('bad-assertion.journal'), '-I', 'check', 'assertions']],
@@ -104,10 +149,19 @@ const cases = [
   ['ERR parse error', ['-f', V('parse-error.journal'), 'print']],
   ['ERR check ordereddates', ['-f', V('unordered.journal'), 'check', 'ordereddates']],
   ['ERR ordereddates beats assertion', ['-f', V('unordered-bad-assertion.journal'), 'check', 'ordereddates']],
-  ['ERR bad query', ['-f', EX, 'bal', 'date:notadate']],
-  ['ERR bad -X', ['-f', EX, 'bal', '-X']],
-  ['ERR bad check name', ['-f', EX, 'check', 'nonsense']],
+  ['ERR bad query', ['-f', EX, IL, 'bal', 'date:notadate']],
+  ['ERR bad -X', ['-f', EX, IL, 'bal', '-X']],
+  ['ERR bad check name', ['-f', EX, IL, 'check', 'nonsense']],
   ['ERR --strict (undeclared account)', ['-f', V('basic.journal'), '--strict', 'bal']],
+  ['ERR example.hledger needs --ignore-lots', ['-f', EX, 'stats']],
+  ['ERR assert directive', ['-f', V('assert.journal'), 'bal']],
+  ['ERR assert directive, -I ok', ['-f', V('assert.journal'), '-I', 'bal']],
+  ['ERR -I check assertions (assert directive)', ['-f', V('assert.journal'), '-I', 'check', 'assertions']],
+  ['ERR oversold lot', ['-f', V('oversold.journal'), 'bal']],
+  ['ERR oversold lot, --ignore-lots ok', ['-f', V('oversold.journal'), IL, 'bal']],
+  ['ERR --ignore-lots check lots', ['-f', V('oversold.journal'), IL, 'check', 'lots']],
+  ['ERR -I check lots', ['-f', V('oversold.journal'), '-I', 'check', 'lots']],
+  ['ERR ordereddates beats lots', ['-f', V('unordered-lots.journal'), 'check', 'ordereddates']],
   ['ERR check payees', ['-f', V('basic.journal'), 'check', 'payees']],
   ['ERR bad CSV rules', ['-f', V('bank.csv'), '--rules', V('nope.rules'), 'print']],
 ];
@@ -138,7 +192,7 @@ for (const [label, args, required] of cases) {
   // stats' last line is wall-clock/GC measurement, different on every run
   const noRuntime = (s) => (label === 'stats' ? s.replace(/^Runtime stats .*\n/m, '') : s);
   const same = versionCase
-    ? n.code === w.code && w.stdout.startsWith('hledger 1.52.4')
+    ? n.code === w.code && [n, w].every((r) => r.stdout.startsWith(`hledger ${version},`))
     : n.code === w.code && noRuntime(n.stdout) === noRuntime(w.stdout) && n.stderr === w.stderr;
   if (!same) failures++;
   results.push({ label, required: !!required, same, nativeCode: n.code, reactorCode: w.code, bytes: w.stdout.length });
@@ -181,7 +235,7 @@ const timing = {};
     const t = performance.now();
     const r = await createReactor({ wasm: wasmBytes, jsffi: jsffiPath, vault: vaultDir });
     const t1 = performance.now();
-    r.run(['-f', EX, 'bs', '-O', 'json']);
+    r.run(['-f', EX, IL, 'bs', '-O', 'json']);
     const t2 = performance.now();
     cold.push({ total: t2 - t, compile: r.timings.compileMs, inst: r.timings.instantiateMs, first: t2 - t1 });
   }
@@ -193,15 +247,15 @@ const timing = {};
   };
 
   const r = await createReactor({ wasm: wasmBytes, jsffi: jsffiPath, vault: vaultDir });
-  r.run(['-f', EX, 'bs', '-O', 'json']); // parse + cache
+  r.run(['-f', EX, IL, 'bs', '-O', 'json']); // parse + cache
   const warm = {};
   for (const [label, args] of [
-    ['bs -O json', ['-f', EX, 'bs', '-O', 'json']],
-    ['is -M -O json', ['-f', EX, 'is', '-M', '-O', 'json']],
-    ['print -O json', ['-f', EX, 'print', '-O', 'json']],
-    ['bal -X USD -O json', ['-f', EX, 'bal', '-X', 'USD', '-O', 'json']],
-    ['stats', ['-f', EX, 'stats']],
-    ['print -O json date:2025', ['-f', EX, 'print', '-O', 'json', 'date:2025']],
+    ['bs -O json', ['-f', EX, IL, 'bs', '-O', 'json']],
+    ['is -M -O json', ['-f', EX, IL, 'is', '-M', '-O', 'json']],
+    ['print -O json', ['-f', EX, IL, 'print', '-O', 'json']],
+    ['bal -X USD -O json', ['-f', EX, IL, 'bal', '-X', 'USD', '-O', 'json']],
+    ['stats', ['-f', EX, IL, 'stats']],
+    ['print -O json date:2025', ['-f', EX, IL, 'print', '-O', 'json', 'date:2025']],
   ]) {
     const xs = [];
     for (let i = 0; i < runs; i++) xs.push(time(() => r.run(args))[0]);
@@ -211,7 +265,7 @@ const timing = {};
   const reparse = [];
   for (let i = 0; i < 5; i++) {
     r.invalidate();
-    reparse.push(time(() => r.run(['-f', EX, 'bs', '-O', 'json']))[0]);
+    reparse.push(time(() => r.run(['-f', EX, IL, 'bs', '-O', 'json']))[0]);
   }
   timing.warm = warm;
   timing.reparseBsMs = median(reparse);

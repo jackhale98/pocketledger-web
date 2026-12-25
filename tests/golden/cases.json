@@ -6,7 +6,8 @@
     "comma": "comma_decimal.journal",
     "assertions": "assertions.journal",
     "edge": "edge_cases.journal",
-    "example": "example.hledger"
+    "example": "example.hledger",
+    "lots": "lots.journal"
   },
   "commands": {
     "print": ["print", "-O", "json"],
@@ -24,9 +25,23 @@
   },
   "extra": [
     { "fixture": "multicurrency", "name": "balX", "args": ["balance", "--flat", "-X", "USD", "-O", "json"] },
-    { "fixture": "example", "name": "balX", "args": ["balance", "--flat", "-X", "USD", "-O", "json"] },
-    { "fixture": "example", "name": "bsV", "args": ["bs", "--flat", "-V", "-O", "json"] },
-    { "fixture": "budget", "name": "forecast", "args": ["print", "--forecast=2026-01..2026-04", "-O", "json"] }
+    { "fixture": "example", "name": "balX", "args": ["--ignore-lots", "balance", "--flat", "-X", "USD", "-O", "json"] },
+    { "fixture": "example", "name": "bsV", "args": ["--ignore-lots", "bs", "--flat", "-V", "-O", "json"] },
+    { "fixture": "budget", "name": "forecast", "args": ["print", "--forecast=2026-01..2026-04", "-O", "json"] },
+    { "fixture": "example", "name": "lotserror", "args": ["stats"] },
+    { "fixture": "basic", "name": "printtext", "args": ["print"] },
+    { "fixture": "edge", "name": "printtext", "args": ["print"] },
+    { "fixture": "comma", "name": "regcsv", "args": ["register", "-E", "-O", "csv"] },
+    { "fixture": "basic", "name": "checkaccounts", "args": ["check", "accounts"] },
+    { "fixture": "lots", "name": "printx", "args": ["print", "-x"] },
+    { "fixture": "lots", "name": "printlots", "args": ["print", "--lots", "-O", "json"] },
+    { "fixture": "lots", "name": "ballots", "args": ["balance", "--flat", "--lots", "-O", "json"] },
+    { "fixture": "lots", "name": "balB", "args": ["balance", "--flat", "-B", "-O", "json"] },
+    { "fixture": "lots", "name": "gain", "args": ["balance", "--flat", "--gain", "-X", "$", "-e", "2026-07-01", "-O", "json"] },
+    { "fixture": "lots", "name": "holdings", "args": ["holdings", "--today", "2026-07-01"] },
+    { "fixture": "lots", "name": "holdingsjson", "args": ["holdings", "--lots", "--today", "2026-07-01", "-O", "json"] },
+    { "fixture": "lots", "name": "closelots", "args": ["close", "--migrate", "--lots", "-e", "2027-01-01"] }
   ],
+  "flagsFor": { "example": ["--ignore-lots"] },
   "skipFor": { "example": ["reg", "balM", "budget"] }
 }

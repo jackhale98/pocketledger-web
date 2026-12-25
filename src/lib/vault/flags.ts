@@ -13,7 +13,8 @@ const ALLOWED = new Set([
   '--infer-market-prices',
   '--infer-costs',
   '--infer-equity',
-  '-I',
+  '--ignore-lots',
+  '-I', // hledger 2: also --ignore-lots
   '--ignore-assertions',
   '-s',
   '--strict',

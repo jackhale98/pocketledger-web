@@ -23,7 +23,7 @@ export function decodeErrors(stderr: string, toVault: (abs: string) => string | 
 }
 
 function classify(msg: string, fallback: EngineError['kind']): EngineError['kind'] {
-  if (/balance assertion|assertion failed/i.test(msg)) return 'assertion';
+  if (/balance assertion|assertion failed|assert directive failed/i.test(msg)) return 'assertion';
   if (/unbalanced|could not be balanced|does not balance/i.test(msg)) return 'balance';
   if (/checking is enabled|undeclared|check/i.test(msg) && fallback === 'check') return 'check';
   return fallback;

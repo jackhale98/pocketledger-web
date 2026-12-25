@@ -10,6 +10,7 @@ import {
   planClose,
   planInclude,
   priorCloseEntries,
+  withoutGainAssertions,
   PRIOR_CLOSE_QUERIES,
   type CloseEntry,
   type CloseMode,
@@ -42,7 +43,7 @@ const SAMPLE = `2026-12-31 closing balances  ; clopen:
 
 describe('close planning', () => {
   it('builds hledger close arguments', () => {
-    expect(closeArgs('migrate', 2026)).toEqual(['close', '--migrate', '-e', '2027-01-01']);
+    expect(closeArgs('migrate', 2026)).toEqual(['close', '--migrate', '--lots', '-e', '2027-01-01']);
     expect(closeArgs('retain', 2026, { showCosts: true })).toEqual(['close', '--retain', '-e', '2027-01-01', '--show-costs']);
   });
 
@@ -150,7 +151,8 @@ describe.skipIf(!hasWasm)('close with hledger (demo vault)', () => {
     expect((await e.load(snapshot(files, ROOT))).ok).toBe(true);
     const out = await e.raw(closeArgs(mode, 2026, { showCosts }));
     expect(out.code, out.stderr).toBe(0);
-    const entries = parseCloseOutput(out.stdout);
+    const gains = (await e.accounts()).filter((a) => a.type === 'G').map((a) => a.name);
+    const entries = withoutGainAssertions(parseCloseOutput(out.stdout), gains);
     const placements =
       mode === 'migrate'
         ? [
@@ -166,6 +168,29 @@ describe.skipIf(!hasWasm)('close with hledger (demo vault)', () => {
     expect(loaded.ok, JSON.stringify(loaded)).toBe(true);
     return { files, plan, entries, before, e2, out };
   }
+
+  it('retain: works for a sale with no gain line at all', async () => {
+    const text = `commodity $1,000.00
+commodity 1.000 VTI  ; lots:
+
+2026-01-02 buy
+    assets:brokerage   10 VTI @ $100
+    assets:checking
+
+2026-03-02 sell
+    assets:brokerage   -5 VTI @ $150
+    assets:checking   $750
+`;
+    const e = await makeEngine();
+    expect((await e.load(snapshot({ [ROOT]: text }, ROOT))).ok).toBe(true);
+    const gains = (await e.accounts()).filter((a) => a.type === 'G').map((a) => a.name);
+    expect(gains).toEqual(['revenues:gain']);
+    const [entry] = withoutGainAssertions(parseCloseOutput((await e.raw(closeArgs('retain', 2026))).stdout), gains);
+    const e2 = await makeEngine();
+    const loaded = await e2.load(snapshot({ [ROOT]: `${text}\n${entry!.text}\n` }, ROOT));
+    expect(loaded.ok, JSON.stringify(loaded)).toBe(true);
+    expect((await e2.balance({ query: ['type:RX'], period: { end: '2027-01-01' } })).rows).toEqual([]);
+  });
 
   it('migrate: appends hledger’s text verbatim, zeroes the year, and the opening equals the closing', async () => {
     const { files, plan, entries, before, e2, out } = await closeDemo('migrate');
@@ -212,6 +237,9 @@ describe.skipIf(!hasWasm)('close with hledger (demo vault)', () => {
     const { plan, entries, files, before, e2 } = await closeDemo('retain');
     expect(entries).toHaveLength(1);
     expect(entries[0]!.text).toMatch(/equity:retained earnings$/);
+    // The demo's sale leaves its gain to hledger, so that line has no assertion; the others keep theirs.
+    expect(entries[0]!.text).toMatch(/^ {4}income:gains +\$57\.90$/m);
+    expect(entries[0]!.text).toMatch(/^ {4}income:salary +\$38,400\.00 += \$0\.00$/m);
     expect(plan.files['2026/2026.journal']).toBe(files['2026/2026.journal'] + '\n' + entries[0]!.text + '\n');
     const rx = await e2.balance({ query: ['type:RX'], period: { end: '2027-01-01' } });
     expect(rx.rows.every((r) => sum(r.amount))).toBe(true);
@@ -228,7 +256,7 @@ describe.skipIf(!hasWasm)('close with hledger (demo vault)', () => {
 
   it('keeps lot costs with --show-costs, and hledger accepts the result', async () => {
     const { entries } = await closeDemo('migrate', true);
-    expect(entries[0]!.text).toMatch(/VTI @ \$/);
-    expect(entries[1]!.text).toMatch(/VTI @ \$/);
+    // VTI is lot-tracked in the demo: each purchase moves with its own date and price.
+    for (const x of entries) expect(x.text).toMatch(/assets:brokerage:\{2026-05-10, \$262\.10\} +-?2 VTI/);
   });
 });

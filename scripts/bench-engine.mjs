@@ -7,6 +7,8 @@ import { brotliCompressSync, gzipSync, constants } from 'node:zlib';
 
 const wasmPath = resolve('public/wasm/hledger.wasm');
 const journal = resolve(process.argv[2] ?? 'tests/fixtures/example.hledger');
+// hledger 2 rejects example.hledger's sales unless it ignores lots.
+const flags = process.argv[2] ? [] : ['--ignore-lots'];
 const bytes = readFileSync(wasmPath);
 const gz = gzipSync(bytes, { level: 9 }).length;
 const br = brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
@@ -21,7 +23,7 @@ async function run(args) {
   const wasi = new WASI({
     version: 'preview1', returnOnExit: true,
     env: { HOME: '/', LC_ALL: 'C.UTF-8', PATH: '/', PWD: '/' },
-    args: ['hledger', '-f', '/' + basename(journal), ...args],
+    args: ['hledger', '-f', '/' + basename(journal), ...flags, ...args],
     preopens: { '/': dirname(journal) },
     stdout: 2, // discard into stderr is noisy; we redirect stderr below
   });

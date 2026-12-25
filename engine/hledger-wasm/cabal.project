@@ -1,12 +1,13 @@
--- hledger 1.52.4 as a wasm32-wasi reactor module (pocketledger-web, Option B).
+-- hledger 2.0.2 as wasm32-wasi modules (pocketledger-web): the reactor
+-- (Option B) and the plain command-line executable (Option A, the fallback).
 --
---   wasm32-wasi-cabal build hledger-reactor --project-dir engine/hledger-wasm
+--   wasm32-wasi-cabal build hledger-reactor hledger-cli --project-dir engine/hledger-wasm
 --
 -- (engine/scripts/build.sh does all of it: toolchain, sources, build, optimise.)
 --
 -- cabal.project comments are `--`; a `#` is a parse error.
 --
--- hledger's sources are an unmodified clone of tag hledger-1.52.4, fetched by
+-- hledger's sources are an unmodified clone of tag hledger-2.0.2, fetched by
 -- build.sh into engine/artifacts/vendor/hledger (git-ignored). Nothing in
 -- vendor/ is edited. What it takes to build for wasm lives here instead:
 --

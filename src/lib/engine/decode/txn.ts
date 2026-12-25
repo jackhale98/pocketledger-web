@@ -12,7 +12,8 @@ export interface HPosting {
   pstatus: 'Unmarked' | 'Pending' | 'Cleared';
   pcomment: string;
   ptags: [string, string][];
-  ptype: 'RegularPosting' | 'VirtualPosting' | 'BalancedVirtualPosting';
+  /** Called `ptype` (with 'RegularPosting') before hledger 2. */
+  preal: 'RealPosting' | 'VirtualPosting' | 'BalancedVirtualPosting';
   pdate: string | null;
   pdate2: string | null;
   pbalanceassertion: null | { baamount: HAmount; batotal: boolean; bainclusive: boolean };
@@ -62,7 +63,7 @@ export function decodePosting(p: HPosting): Posting {
     status: decodeStatus(p.pstatus),
     comment: p.pcomment,
     tags: p.ptags.filter((t) => !HIDDEN(t)),
-    type: p.ptype === 'VirtualPosting' ? 'virtual' : p.ptype === 'BalancedVirtualPosting' ? 'balanced-virtual' : 'regular',
+    type: p.preal === 'VirtualPosting' ? 'virtual' : p.preal === 'BalancedVirtualPosting' ? 'balanced-virtual' : 'regular',
     date: p.pdate,
     date2: p.pdate2,
     assertion,

@@ -9,6 +9,7 @@
     isIncluded,
     nextYearPath,
     parseCloseOutput,
+    withoutGainAssertions,
     planClose,
     planInclude,
     priorCloseEntries,
@@ -98,7 +99,7 @@
         if (out.code !== 0) {
           runError = out.stderr.trim() || `hledger close exited with ${out.code}`;
           entries = [];
-        } else entries = parseCloseOutput(out.stdout);
+        } else entries = withoutGainAssertions(parseCloseOutput(out.stdout), app.accounts.filter((a) => a.type === 'G').map((a) => a.name));
         prior = priorCloseEntries(found, m, y, start);
         yearTxns = inYear;
         again = false;

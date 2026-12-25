@@ -22,7 +22,8 @@ mkdirSync(out, { recursive: true });
 const all = [];
 for (const [name, file] of Object.entries(cases.fixtures))
   for (const [cmd, args] of Object.entries(cases.commands))
-    if (!(cases.skipFor[name] ?? []).includes(cmd)) all.push({ fixture: name, name: cmd, args, file });
+    if (!(cases.skipFor[name] ?? []).includes(cmd)) all.push({ fixture: name, name: cmd, args: [...(cases.flagsFor[name] ?? []), ...args], file });
+// Extra cases give their complete arguments (flagsFor is not added).
 for (const e of cases.extra) all.push({ ...e, file: cases.fixtures[e.fixture] });
 for (const c of all) {
   let stdout = '';

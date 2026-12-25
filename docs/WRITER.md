@@ -29,7 +29,7 @@ A transaction starts with a date at column 0 (`2024-01-15`, `2024/1/5`,
 `2024.01.05`, year-less `1/15`, optional `=DATE2`) and continues over the
 following indented non-blank lines (postings and `;` comment lines). A blank or
 whitespace-only line, or any column-0 line, ends it — this is hledger's rule
-(checked against hledger 1.52). `comment … end comment` blocks are skipped;
+(checked against hledger 2.0). `comment … end comment` blocks are skipped;
 `~` periodic and `=` auto rules are not transactions.
 
 Spans from the engine (`Txn.source`, derived from hledger's `tsourcepos`) are
@@ -190,8 +190,8 @@ CRLF, BOM+CRLF, BOM+LF, no final newline):
   leaves every other transaction's text intact and adds no double blank lines;
 - a batch edit of every transaction keeps every line outside the spans.
 
-`tests/fidelity/hledger.test.ts` (skipped without `/home/user/dl/native/hledger`
-or `$HLEDGER_BIN`) uses hledger 1.52's own `tsourcepos` spans, checks they
+`tests/fidelity/hledger.test.ts` (skipped without `/home/user/dl/native2/hledger`
+or `$HLEDGER_BIN`) uses hledger 2.0's own `tsourcepos` spans, checks they
 match the scanner and that no-op edits on them are byte-identical, then runs
 batch edits + a dated insert + an append + a delete and proves hledger still
 parses and balances the result.

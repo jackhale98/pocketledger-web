@@ -21,9 +21,12 @@ export type CloseMode = 'migrate' | 'retain';
 /**
  * The hledger arguments that print the closing entries for `year` (the balances at the end of that year).
  * `start` is the day a year begins, MM-DD: a tax year from 04-06 named 2025 ends on 5 April 2026.
+ * `--lots` carries investment lots into the new year; without it, hledger 2 rejects the opening
+ * entry of a lot-tracked commodity when the new year's file is read on its own. It changes
+ * nothing for journals that don't track lots.
  */
 export function closeArgs(mode: CloseMode, year: number, opts: { showCosts?: boolean; start?: string } = {}): string[] {
-  return ['close', mode === 'migrate' ? '--migrate' : '--retain', '-e', `${year + 1}-${opts.start ?? '01-01'}`, ...(opts.showCosts ? ['--show-costs'] : [])];
+  return ['close', ...(mode === 'migrate' ? ['--migrate', '--lots'] : ['--retain']), '-e', `${year + 1}-${opts.start ?? '01-01'}`, ...(opts.showCosts ? ['--show-costs'] : [])];
 }
 
 export interface CloseEntry {
@@ -54,6 +57,21 @@ export function parseCloseOutput(stdout: string): CloseEntry[] {
     out.push({ date: m[1]!, description: m[2]!.trim(), text: lines.join('\n'), hasAmounts });
   }
   return out;
+}
+
+/**
+ * hledger 2 checks balance assertions before it works out a sale's gain, so the `= $0` that
+ * `close --retain` puts on a capital gains account fails whenever a sale leaves its gain for hledger to
+ * fill in, and the whole entry would be refused. Leave that one check out; every other line keeps its own.
+ */
+export function withoutGainAssertions(entries: CloseEntry[], gainAccounts: string[]): CloseEntry[] {
+  const gains = new Set(gainAccounts);
+  if (!gains.size) return entries;
+  const line = (l: string) => {
+    const p = parsePostingLine(l);
+    return p && gains.has(p.account) ? l.replace(/\s+==?\*?\s.*$/, '') : l;
+  };
+  return entries.map((e) => ({ ...e, text: e.text.split('\n').map(line).join('\n') }));
 }
 
 /** Entries an earlier close of `year` left behind, found among `txns` (dated in the year or on the next year's first day). */

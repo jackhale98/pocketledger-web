@@ -88,17 +88,56 @@ export function splitQuery(q: string): string[] {
 }
 
 /**
- * Commands that may write files or reach the network are never run from the console.
- * `close` is allowed: it only prints entries (the app writes them, see CloseYearView).
+ * hledger's commands that only read the journal and print, plus the aliases that aren't
+ * shortened names. An allowlist: a command hledger adds later is refused until it is listed.
+ * `close` is included because it only prints entries (the app writes them, see CloseYearView).
  */
-const WRITE_COMMANDS = new Set(['add', 'import', 'rewrite', 'web', 'ui', 'setup', 'iadd', 'run', 'repl']);
-export function isReadOnlyCommand(args: string[]): boolean {
-  const cmd = args.find((a) => !a.startsWith('-'));
-  if (!cmd) return true;
-  if (WRITE_COMMANDS.has(cmd)) return false;
-  if (args.some((a) => a === '-o' || a.startsWith('--output-file') || a.startsWith('-o'))) return false;
-  return true;
+const READ_COMMANDS =
+  /* @__PURE__ */ 'accounts activity aregister balance balancesheet balancesheetequity bs bse cashflow cf check close codes commodities descriptions diff files h help holdings incomestatement is notes payees prices print register roi stats tags transactions tx'.split(' ');
+/**
+ * Never run from the console: these write files, prompt, run other programs, or reach the
+ * network (`get` and `import --get` run scripts that download prices).
+ */
+const REFUSED_COMMANDS = /* @__PURE__ */ 'add get iadd import init repl rewrite run setup ui web'.split(' ');
+/** Refused with any command: they write files, open other programs, or read another config or journal. */
+const REFUSED_FLAGS = /* @__PURE__ */ 'output-file view get write-lang conf file'.split(' ');
+
+const REFUSED = 'This command can change files or reach the network, so it is not available here.';
+
+/** Does this word use a refused flag, also shortened (--output-fi) or joined to others (-xo FILE)? */
+function isRefusedFlag(word: string): boolean {
+  const long = /^--([^=]+)/.exec(word)?.[1];
+  // Of joined short flags, the first that takes a value ends the list.
+  return long ? REFUSED_FLAGS.some((f) => f.startsWith(long)) : /^-[a-zA-Z]/.test(word) && /^-[^bempwcXO]*[ofg]/.test(word);
 }
+
+/**
+ * Prepare a command typed in the console: the words to run, with the command first, or why
+ * it is refused. With the command first, hledger runs the one that was checked here,
+ * whatever options were written before it.
+ */
+export function consoleCommand(args: string[]): { args: string[] } | { refused: string } {
+  if (args.some((a) => /^(-f|--file(=|$))/.test(a))) return { refused: 'The console always reads the open vault; -f is not needed.' };
+  // "@FILE" makes hledger read more arguments from a file.
+  if (args.some((a) => a[0] === '@' || isRefusedFlag(a))) return { refused: REFUSED };
+  const named = (list: string[], w: string) => list.includes(w) || list.some((c) => c.startsWith(w));
+  for (const [i, w] of args.entries()) {
+    if (w === '--') break;
+    if (w[0] === '-') continue;
+    const before = args[i - 1] ?? '';
+    // hledger accepts shortened names; one that could mean a refused command is refused.
+    const refused = !READ_COMMANDS.includes(w) && named(REFUSED_COMMANDS, w);
+    // After an option, a word that names no command (or anything after --pivot) is its value.
+    if (before[0] === '-' && (before === '--pivot' || !(refused || named(READ_COMMANDS, w)))) continue;
+    if (refused) return { refused: REFUSED };
+    if (!named(READ_COMMANDS, w)) return { refused: `"${w}" is not a command that can be used here. "help commands" lists hledger's commands.` };
+    return { args: [w, ...args.slice(0, i), ...args.slice(i + 1)] };
+  }
+  // Only options, such as --version.
+  return args.every((a) => a[0] === '-') ? { args } : { refused: 'Type a hledger command, such as "balance".' };
+}
+
+export const isReadOnlyCommand = (args: string[]): boolean => 'args' in consoleCommand(args);
 
 /** Regex-escape an account name for an `acct:` query that matches it and its subaccounts. */
 export const accountQuery = (name: string) => `acct:^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(:|$)`;

@@ -8,21 +8,25 @@ conversion and validation comes from **hledger itself**, compiled to
 
 | | |
 |---|---|
-| hledger | **1.52.4**, unmodified source |
+| hledger | **2.0.2** (tag `hledger-2.0.2`, commit `0e791eb6`), unmodified source |
 | Toolchain | GHC 9.12 via [ghc-wasm-meta](https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta) |
-| Flavours | **Reactor** (Option B, preferred): hledger's own CLI dispatch compiled as a reactor module that keeps the parsed journal in memory. **CLI** (Option A, fallback): the `hledger` executable as a WASI command module |
-| Pin | `engine/wasm.lock` (URL, sha256, size). `engine/scripts/fetch.sh` refuses a mismatching file. |
+| Flavours | **Reactor** (Option B, preferred): hledger's own CLI dispatch compiled as a reactor module that keeps the parsed journal in memory. **CLI** (Option A, fallback): the `hledger` executable as a WASI command module. Both come from the same build, so the two can't be different hledger versions |
+| Pin | `engine/wasm.lock` (URL, sha256, size of all three files). `engine/scripts/fetch.sh` refuses a mismatching file. |
 | Served as | `wasm/hledger-<sha256[0..16]>.wasm` (content-addressed, so updates are atomic) |
-| Size | reactor 12.65 MiB raw · 2.84 MiB brotli; CLI 12.58 MiB raw · 4.20 MiB gzip · 2.83 MiB brotli |
+| Size | reactor 17.69 MiB raw · 5.80 MiB gzip · 3.83 MiB brotli; CLI 17.60 MiB raw · 5.77 MiB gzip · 3.81 MiB brotli |
 
-The artifact currently pinned is the one published by
-[lc-at/hledger-anywhere](https://github.com/lc-at/hledger-anywhere) (release
-`wasm-v2`, GPL-3.0), built from upstream hledger with three stub packages
-(`terminal-size`, `req`, `http-client`) that remove the TLS/socket C
-dependency tree. This also means **price downloading is absent from the
-build**: the HTTP client is a stub that always fails. See
-[DECISIONS D-002](DECISIONS.md) for why the app pins that artifact and how
-`engine.yml` reproduces it for this repository.
+`engine/scripts/build.sh` builds everything from source, with three stub
+packages (`terminal-size`, `req`, `http-client`) that remove the TLS/socket C
+dependency tree.
+
+**Nothing here can reach the network or run a program.** hledger 2 has commands
+that download prices by running scripts (`get`, `import --get`), and CSV rules
+can run a command (`source | CMD`). In this build they fail: the HTTP client is
+a stub that always throws, and WASI offers no processes or sockets. The console
+also refuses such commands before they reach the engine: `consoleCommand()` in
+`src/lib/engine/args.ts` runs only commands on its list of read-only ones.
+`tests/unit/engine.restrictions.test.ts` tests both, and that every command
+hledger lists is classified.
 
 Prior art read and reused:
 
@@ -37,7 +41,7 @@ Prior art read and reused:
 
 ## Option B: the reactor
 
-`engine/hledger-wasm/` builds hledger 1.52.4 (no source changes) as a
+`engine/hledger-wasm/` builds hledger 2.0.2 (no source changes) as a
 `wasm32-wasi` reactor module exporting three JSFFI functions:
 
 - `hledgerRun(argsJson) -> {"code","stdout","stderr"}` runs hledger's own CLI
@@ -49,13 +53,14 @@ Prior art read and reused:
 Stub packages for `req`, `http-client` and `terminal-size` were written for
 this repository (so no network code is linked). `engine/scripts/build.sh`
 reproduces the build (pinned ghc-wasm-meta commit, hledger commit, and a cabal
-freeze file; about 25 minutes cold); `engine/RESULTS.md` has the full
-measurements and the parity report (46/46 cases byte-identical to native,
-stdout, stderr and exit code).
+freeze file); `engine/RESULTS.md` has the full measurements and the parity
+report (84/84 cases byte-identical to native, stdout, stderr and exit code).
 
-The reactor is published as release `engine-v1.52.4`; `fetch.sh` downloads it
-and refuses it unless it matches `reactor_sha256` / `reactor_jsffi_sha256` in
-`engine/wasm.lock`. The app prefers the reactor; the worker falls back to the CLI module if the reactor
+Reactor, glue and CLI module are published together as release
+`engine-v2.0.2`. `fetch.sh` puts them in `public/wasm/` and refuses any file
+that doesn't match `engine/wasm.lock`. It takes a matching local build first
+(`engine/artifacts/`, or `ENGINE_DIR=<dir>`), so the app can run with an engine
+that isn't released yet. The worker falls back to the CLI module if the reactor
 fails to start. Every golden passes on both (`ENGINE=reactor npm test`).
 
 ## How it is invoked
@@ -89,13 +94,13 @@ which is how the goldens exercise the exact browser code path.
 
 ## Measurements
 
-Reactor (Option B), same fixture, Node 22: first `bs -O json` 918 ms
-(compile 47 + instantiate 32 + parse/report 820); **warm `bs -O json` 380–410
-ms**; warm `is -M -O json` 210–250 ms; peak memory 23–41 MiB. In Chromium on
-the demo vault, dashboard reports take 8–40 ms; only the first `print -O json`
-(parse + transaction list) takes ~0.5 s. The remaining cost on large journals
-is hledger's pretty-printed JSON encoder (≈ 600 ms of `print -O json` on the
-791-transaction file); the report computation itself is ~20 ms.
+Reactor (Option B), `tests/fixtures/example.hledger`, Node 22: first
+`bs -O json` 660 ms (compile 46 + instantiate 35 + parse/report 578); **warm
+`bs -O json` 420–540 ms**; warm `is -M -O json` 240–310 ms; peak memory 42 MiB.
+The remaining cost on large journals is hledger's pretty-printed JSON encoder;
+the report computation itself is ~20 ms. `engine/RESULTS.md` compares these with
+hledger 1.52.4: parsing is 2–2.6× faster, warm reports about the same, and the
+download 1 MiB (brotli) larger.
 
 ### Option A (CLI)
 
@@ -104,14 +109,14 @@ prices), Node 22 / V8 on x86-64 (`npm run bench:engine`):
 
 | | measured | target | hard limit |
 |---|---:|---:|---:|
-| Transfer (brotli / gzip) | 2.83 / 4.20 MiB | ≤ 6 MB | ≤ 10 MB |
-| Compile | 50 ms | | |
-| First parse (`print`, cold) | 1.39 s | ≤ 1.5 s | ≤ 3 s |
-| Balance sheet, warm | **858 ms** | ≤ 150 ms | ≤ 500 ms |
-| Peak memory (linear) | 22 MiB | ≤ 150 MB | ≤ 300 MB |
-| Golden parity (85 cases) | **100 %** | 100 % | 100 % |
+| Transfer (brotli / gzip) | 3.81 / 5.77 MiB | ≤ 6 MB | ≤ 10 MB |
+| Compile | 54 ms | | |
+| Balance sheet, each call | **750 ms** | ≤ 150 ms | ≤ 500 ms |
+| Peak memory (linear) | 26 MiB | ≤ 150 MB | ≤ 300 MB |
+| Golden parity (110 cases) | **100 %** | 100 % | 100 % |
 
-On the demo vault (≈150 transactions) every report is 110–270 ms.
+With hledger 1.52.4, every report on the demo vault (≈150 transactions) took
+110–270 ms.
 
 The one miss is the warm large-journal report: Option A re-parses the journal
 on every command. Mitigations in place: per-revision result caching, `load`
@@ -132,18 +137,28 @@ engine bump.
 
 ## Updating hledger
 
-1. Bump `hledger_version` in `engine/scripts/build.sh` / `engine.yml` inputs.
-2. Run the **Build engine** workflow (manual dispatch or an `engine-v*` tag).
-   It builds, runs `wasm-opt -Oz`, checks goldens under wasmtime, uploads a
-   release asset and opens a PR updating `engine/wasm.lock`.
-3. Regenerate goldens with the matching native hledger; review JSON changes
-   in the decoders (`src/lib/engine/decode/`).
+1. Bump the version, tag and commit in `engine/scripts/build.sh`, the version
+   in `engine/hledger-wasm/hledger-wasm.cabal`, the freeze file, and the names
+   in `engine.yml`. Copy the new `Cli.hs` into `src/CliMain.hs` and re-apply the
+   changes marked `[pocketledger]`.
+2. Run `engine/scripts/build.sh`, put the three checksums and sizes in
+   `engine/wasm.lock`, and run `engine/scripts/fetch.sh`.
+3. With the matching native hledger: `engine/scripts/check-reactor.mjs`, then
+   `npm run golden`; review JSON changes in the decoders
+   (`src/lib/engine/decode/`), and new commands and flags in
+   `src/lib/engine/args.ts`.
+4. Run the **Build engine** workflow with the release name (`engine-vX.Y.Z`),
+   or push that tag. It builds, tests and publishes the three files. Then pin
+   the checksums and sizes from its run summary in `engine/wasm.lock`: CI output
+   can differ from a local build by a few bytes.
 
 ## Large journals
 
 Benchmarked with `PERF=1 ENGINE=reactor npx vitest run tests/perf` (the app's
 real call sequence, `tests/perf/app.bench.test.ts`; synthetic journals from
-`tests/perf/make-journal.ts`), Node 22, reactor engine:
+`tests/perf/make-journal.ts`), Node 22, reactor engine with hledger 1.52.4.
+hledger 2.0.2 parses and checks the 5,000-transaction journal in 0.6 s instead
+of 1.7 s on the same machine:
 
 | | 791 txns | 5,000 txns | 20,000 txns |
 |---|---:|---:|---:|

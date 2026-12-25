@@ -17,12 +17,15 @@ const engineSha = lockValue('sha256');
 const engineFile = `hledger-${engineSha.slice(0, 16)}.wasm`;
 const wasmSrc = fileURLToPath(new URL('./public/wasm/hledger.wasm', import.meta.url));
 const wasmVersioned = fileURLToPath(new URL(`./public/wasm/${engineFile}`, import.meta.url));
-if (existsSync(wasmSrc) && !existsSync(wasmVersioned)) copyFileSync(wasmSrc, wasmVersioned);
 // Option B reactor, if a copy matching wasm.lock is present (engine/scripts/fetch.sh).
 const reactorSha = lockValue('reactor_sha256');
 const reactorSrc = fileURLToPath(new URL('./public/wasm/hledger-reactor.wasm', import.meta.url));
 const jsffiSrc = fileURLToPath(new URL('./public/wasm/hledger-reactor.jsffi.mjs', import.meta.url));
 const sha256 = (/** @type {string} */ f) => createHash('sha256').update(readFileSync(f)).digest('hex');
+// The CLI fallback must be the pinned build too: a module left over from another hledger
+// version would otherwise be served under the pinned name.
+const cliOk = existsSync(wasmSrc) && (process.env.ENGINE_ALLOW_UNPINNED === '1' || sha256(wasmSrc) === engineSha);
+if (cliOk && !existsSync(wasmVersioned)) copyFileSync(wasmSrc, wasmVersioned);
 const reactorOk =
   process.env.ENGINE_MODE !== 'cli' && existsSync(reactorSrc) && existsSync(jsffiSrc) && sha256(reactorSrc) === reactorSha && sha256(jsffiSrc) === lockValue('reactor_jsffi_sha256');
 const reactorFile = `hledger-reactor-${reactorSha.slice(0, 16)}.wasm`;
@@ -33,8 +36,8 @@ if (reactorOk) {
     if (!existsSync(dest)) copyFileSync(src, dest);
   }
 }
-if (!existsSync(wasmSrc))
-  console.warn('[pocketledger] public/wasm/hledger.wasm is missing: run `npm run fetch:engine`.');
+if (!cliOk)
+  console.warn(`[pocketledger] public/wasm/hledger.wasm ${existsSync(wasmSrc) ? 'does not match engine/wasm.lock' : 'is missing'}: run \`npm run fetch:engine\`.`);
 
 // Must match DEFAULT_GIT_PROXY in src/lib/config.ts (a placeholder until a worker is deployed).
 const gitProxy = process.env.PUBLIC_GIT_PROXY || 'https://pocketledger-proxy.example.workers.dev';
