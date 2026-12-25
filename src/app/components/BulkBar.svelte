@@ -8,7 +8,6 @@
   import { toasts } from '../state/toast.svelte';
   import { pickable, type TxnSelection } from '../state/selection.svelte';
   import Sheet from './Sheet.svelte';
-  import Icon from './Icon.svelte';
   import Autocomplete from './Autocomplete.svelte';
   import ErrorPanel from './ErrorPanel.svelte';
 
@@ -56,15 +55,16 @@
         else stale++;
       }
       if (!txns.length) throw new Error('The selected transactions were changed elsewhere (a sync or another tab). Select them again.');
-      const plan = planBulk(app.files, app.vault.rootFile, txns, action);
+      const base = app.files;
+      const plan = planBulk(base, app.vault.rootFile, txns, action);
       if (plan.changed === 0) {
         toasts.show('Nothing to change: the selection is already like that.');
         open = false;
         return;
       }
-      await app.commitFiles(plan.files, label);
-      const skipped = stale ? ` · ${stale} changed elsewhere and skipped` : '';
-      toasts.show(done(plan.changed) + skipped, { tone: 'ok', action: { label: 'Undo', run: () => void app.undo() } });
+      await app.commitFiles(plan.files, label, { base });
+      const skipped = stale ? `. ${stale} changed elsewhere and skipped` : '';
+      toasts.show(done(plan.changed) + skipped, { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
       sel.clear();
       open = false;
     } catch (e) {
@@ -75,7 +75,7 @@
   }
 
   const changeAccount = () =>
-    run({ kind: 'account', from, to: to.trim() }, `change ${from} to ${to.trim()} in ${n(usingFrom)}`, (k) => `Changed ${from} to ${to.trim()} in ${n(k)}`);
+    run({ kind: 'account', from, to: to.trim() }, `change ${from} to ${to.trim()} in ${n(usingFrom)}`, (k) => `Moved ${n(k)} from ${app.short(from)} to ${app.short(to.trim())}`);
   const STATUS: { status: Status; label: string; verb: string }[] = [
     { status: '*', label: 'Cleared', verb: 'cleared' },
     { status: '!', label: 'Pending', verb: 'pending' },
@@ -85,9 +85,9 @@
   const remove = () => run({ kind: 'delete' }, `delete ${n(sel.size)}`, (k) => `Deleted ${n(k)}`);
 </script>
 
-<div class="bulk card" role="region" aria-label="Selected transactions">
+<div class="bulk" role="region" aria-label="Selected transactions">
   <p class="count" aria-live="polite">
-    <strong>{sel.size} selected</strong>{#if hidden > 0}<span class="muted"> · {hidden} not shown by the filters</span>{/if}
+    <strong>{sel.size} selected</strong>{#if hidden > 0}<span class="muted">, {hidden} hidden by the filters</span>{/if}
   </p>
   <div class="acts">
     {#if pickableShown.length}
@@ -95,9 +95,9 @@
         {allShownPicked ? 'Select none' : `Select all ${pickableShown.length}`}
       </button>
     {/if}
-    <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('account')}><Icon name="tag" size={16} />Account</button>
-    <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('status')}><Icon name="check-circle" size={16} />Status</button>
-    <button class="btn small danger" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('delete')}><Icon name="trash" size={16} />Delete</button>
+    <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('account')}>Account</button>
+    <button class="btn small" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('status')}>Status</button>
+    <button class="btn small danger" type="button" disabled={!sel.size || app.readOnly} onclick={() => show('delete')}>Delete</button>
     <button class="btn small ghost" type="button" onclick={() => { sel.clear(); sel.active = false; }}>Done</button>
   </div>
 </div>
@@ -135,23 +135,23 @@
     {#if mode === 'account'}
       <button class="btn primary" type="button" disabled={busy || !to.trim() || !!toProblem || to.trim() === from || usingFrom === 0} onclick={changeAccount}>Change in {n(usingFrom)}</button>
     {:else if mode === 'delete'}
-      <button class="btn danger" type="button" disabled={busy} onclick={remove}><Icon name="trash" size={16} />Delete {n(sel.size)}</button>
+      <button class="btn danger" type="button" disabled={busy} onclick={remove}>Delete {n(sel.size)}</button>
     {/if}
   {/snippet}
 </Sheet>
 
 <style>
   .bulk {
-    position: sticky; z-index: 5; bottom: calc(var(--nav-h) + var(--safe-b) + 88px);
-    margin-top: 12px; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between;
-    box-shadow: var(--shadow-2); border-color: var(--accent);
+    position: sticky; z-index: 5; bottom: calc(var(--nav-h) + var(--safe-b));
+    margin: 12px calc(-1 * var(--gutter)) 0; padding: 10px var(--gutter); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between;
+    background: var(--bg); border-top: 1.5px solid var(--rule);
   }
-  .count { font-size: 0.9rem; }
+  .count { font-size: var(--fs-s); }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }
   .form { display: grid; gap: 12px; }
   .stat { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   code { font-family: var(--mono); font-size: 0.85em; }
-  small { font-size: 0.8rem; }
-  p.muted { font-size: 0.88rem; }
-  @media (min-width: 960px) { .bulk { bottom: 16px; } }
+  small { font-size: var(--fs-xs); }
+  p.muted { font-size: var(--fs-s); }
+  @media (min-width: 960px) { .bulk { bottom: 0; margin-inline: 0; padding-inline: 0; } }
 </style>

@@ -98,9 +98,10 @@
   .ac { position: relative; }
   ul {
     position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-s); box-shadow: var(--shadow-2);
+    background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--lift);
     max-height: 240px; overflow: auto;
   }
-  li { padding: 9px 10px; border-radius: 6px; font-size: 0.92rem; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  li:hover, li[aria-selected='true'] { background: var(--accent-soft); color: var(--accent-strong); }
+  li { padding: 10px; font-size: var(--fs-s); cursor: pointer; overflow-wrap: anywhere; }
+  li:hover { background: var(--surface-2); }
+  li[aria-selected='true'] { background: var(--hi); color: var(--hi-text); }
 </style>

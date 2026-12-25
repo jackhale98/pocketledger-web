@@ -36,6 +36,7 @@
   import { columnLabel, humanDate } from '../../lib/periods';
   import { chartCommodity, fmtIn, numberIn, otherCommodities, styleOf } from '../../lib/primary';
   import { balanceOf, parseAmountInput, todayISO, toJournalNumber } from '../../lib/amounts';
+  import { plainDescription } from '../../lib/names';
   import LineChart from '../../components/charts/LineChart.svelte';
   import Sheet from '../../components/Sheet.svelte';
   import Autocomplete from '../../components/Autocomplete.svelte';
@@ -43,7 +44,7 @@
   import Money from '../../components/Money.svelte';
   import Icon from '../../components/Icon.svelte';
 
-  let { query = [] }: { query: string[] } = $props();
+  let { query = [], rulesFirst = false }: { query?: string[]; rulesFirst?: boolean } = $props();
 
   // ─── Dates ───
   const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -51,10 +52,10 @@
   const now = new Date();
   const HISTORY_MONTHS = 3;
   const HORIZONS = [
-    [3, '3m', '3 months'],
-    [6, '6m', '6 months'],
-    [12, '1y', '1 year'],
-    [24, '2y', '2 years'],
+    [3, '3 months'],
+    [6, '6 months'],
+    [12, '1 year'],
+    [24, '2 years'],
   ] as const;
   let months = $state<number>(12);
   /** Exclusive end: the first day of the month after `months` months from now, so every month shown is whole. */
@@ -82,27 +83,26 @@
   let loading = $state(false);
 
   $effect(() => {
-    const rev = app.revision;
-    const engine = app.engine;
+    const engine = app.view;
     const acct = account;
     const words = [...query];
     const valueIn = marketCurrency();
     const forecast = forecastPeriod;
     const end = horizon;
-    if (!rev || !engine || !acct) return;
+    if (!engine || !acct) return;
     let stale = false;
     loading = true;
-    error = null;
     const vi = valueIn ? { valueIn } : {};
     (async () => {
       try {
-        const q = [acctQuery(acct), ...words];
+        const filters = [words];
         const [r, reg, txns] = await Promise.all([
-          engine.periodicBalance({ query: q, period: { begin: histBegin, end, interval: 'monthly' }, accumulation: 'historical', forecast, ...vi }),
+          engine.periodicBalance({ query: [acctQuery(acct)], filters, period: { begin: histBegin, end, interval: 'monthly' }, accumulation: 'historical', forecast, ...vi }),
           engine.register(acct, { query: words, period: { begin: today, end }, accumulation: 'historical', forecast, ...vi }),
           engine.transactions({ query: words, period: { begin: today, end }, forecast }),
         ]);
         if (stale) return;
+        error = null;
         report = r;
         path = reg;
         upcoming = txns.filter((t) => t.generated);
@@ -133,7 +133,6 @@
   const cut = $derived(report ? Math.max(0, report.columns.findIndex((c) => c.end > today)) : 0);
   const hidden = $derived(report ? otherCommodities(report.totals.amounts, commodity) : []);
   const endBalance = $derived(values.at(-1) ?? 0);
-  const lastActual = $derived(cut > 0 ? (values[cut - 1] ?? 0) : null);
   /** Balance today (before anything projected), then every projected step: the lowest point and when. */
   const startBalance = $derived.by(() => {
     const first = path[0];
@@ -179,8 +178,8 @@
     return { amount: t.postings[0]?.amount ?? [], own: false };
   };
   const others = (t: Txn) => {
-    const names = t.postings.filter((p) => !(p.account === account || p.account.startsWith(account + ':'))).map((p) => p.account);
-    return names.length ? names.join(', ') : t.postings.map((p) => p.account).join(', ');
+    const names = t.postings.filter((p) => !(p.account === account || p.account.startsWith(account + ':'))).map((p) => app.short(p.account));
+    return names.length ? names.join(', ') : t.postings.map((p) => app.short(p.account)).join(', ');
   };
 
   // ─── Rules ───
@@ -236,7 +235,7 @@
     listErrors = [];
     try {
       await app.applyPatches(planDeleteRule(app.snapshot!, r), `delete rule “${r.description || r.period}”`);
-      toasts.show(`Deleted rule “${r.description || r.period}”`, { action: { label: 'Undo', run: () => void app.undo() } });
+      toasts.show(`Deleted rule “${r.description || r.period}”`, { action: { label: 'Undo', run: app.undoLast()! } });
     } catch (e) {
       listErrors = toErrors(e);
     }
@@ -409,11 +408,12 @@
   async function commit(patches: Patch[], label: string, periodExpr: string) {
     if (!app.engine || !app.vault) throw new Error('No vault open');
     if (app.readOnly) throw new SaveError([{ kind: 'internal', message: 'Another tab is editing this vault. Choose “Edit here” to edit in this tab.' }]);
-    const next = writer.apply(app.files, patches);
+    const base = app.files;
+    const next = writer.apply(base, patches);
     // hledger checks a rule's balancing only when it generates transactions: check with a forecast window it occurs in.
     const errs = await app.engine.check(makeSnapshot(next, app.vault.rootFile), ['-I', `--forecast=${ruleCheckWindow(periodExpr, today)}`]);
     if (errs.length) throw new SaveError(errs);
-    await app.commitFiles(next, label);
+    await app.commitFiles(next, label, { base });
   }
 
   async function save() {
@@ -453,151 +453,114 @@
   }
 </script>
 
-<div class="forecast">
-  <div class="controls">
-    <label class="acct">
-      <span class="label">Account</span>
-      <select class="input" value={account} onchange={(e) => (picked = (e.currentTarget as HTMLSelectElement).value)}>
+<div class="forecast" class:rules-first={rulesFirst}>
+  <div class="look">
+    <div class="controls">
+      <label class="sr-only" for="fc-acct">Account</label>
+      <select id="fc-acct" class="input acct" value={account} onchange={(e) => (picked = (e.currentTarget as HTMLSelectElement).value)}>
         {#if cashAccounts.length}
-          <optgroup label="Cash and assets">{#each cashAccounts as a (a)}<option value={a}>{a}</option>{/each}</optgroup>
+          <optgroup label="Cash and assets">{#each cashAccounts as a (a)}<option value={a}>{app.short(a)}</option>{/each}</optgroup>
         {/if}
         {#if otherAccounts.length}
-          <optgroup label="Other accounts">{#each otherAccounts as a (a)}<option value={a}>{a}</option>{/each}</optgroup>
+          <optgroup label="Other accounts">{#each otherAccounts as a (a)}<option value={a}>{app.short(a)}</option>{/each}</optgroup>
         {/if}
       </select>
-    </label>
-    <div class="horizon">
-      <span class="label" id="fc-horizon">Look ahead</span>
-      <div class="chips" role="group" aria-labelledby="fc-horizon">
-        {#each HORIZONS as [m, short, long] (m)}
-          <button class="chip" type="button" aria-pressed={months === m} title={long} onclick={() => (months = m)}>{short}<span class="sr-only"> ({long})</span></button>
+      <div class="chips" role="group" aria-label="Look ahead">
+        {#each HORIZONS as [m, label] (m)}
+          <button class="chip" type="button" aria-pressed={months === m} onclick={() => (months = m)}>{label}</button>
         {/each}
       </div>
     </div>
+
+    {#if error}
+      <ErrorPanel title="hledger couldn't produce the forecast" errors={error.errors} />
+    {:else}
+      <section aria-labelledby="fc-chart-h">
+        <h2 id="fc-chart-h" class="muted sm">{app.short(account)}, end of {lastDayLabel}</h2>
+        <p class="hero num" class:neg={report && endBalance < 0}>{report ? fmt(endBalance) : '…'}</p>
+        <p class="sm num">
+          {#if report}Lowest point: <strong class:neg={lowest.value < 0}>{fmt(lowest.value)}</strong> {lowest.date === today ? 'today' : `on ${humanDate(lowest.date)}`}{#if lowest.value < 0}. <mark>Below zero</mark>{/if}{:else}&nbsp;{/if}
+        </p>
+        {#if report && values.length}
+          <div class="chart-wrap" bind:clientWidth={plotWidth}>
+            <LineChart title="Projected month-end balance of {account}" {labels} {values} format={fmt} prefix={commodity.length === 1 ? commodity : ''} />
+            <div class="timeline" aria-hidden="true">
+              <span class="actual" style:left="48px" style:width="{Math.max(0, splitX - 48)}px"></span>
+              <span class="future" style:left="{splitX}px" style:right="12px"></span>
+            </div>
+          </div>
+          <p class="note">
+            <span class="key"><span class="sw actual"></span> Recorded</span>
+            <span class="key"><span class="sw future"></span> Expected from {todayLabel}, by your recurring rules</span>
+          </p>
+          {#if hidden.length}<p class="note muted">Not shown, as there is no price in {commodity}: {hidden.join(', ')}.</p>{/if}
+        {:else if report}
+          <p class="muted">No balance to project for {app.short(account)}.</p>
+        {:else}<div class="skeleton" style="height:220px"></div>{/if}
+      </section>
+
+      <section aria-labelledby="fc-up-h">
+        <h2 id="fc-up-h" class="rule">Coming up {#if upcoming.length}<span class="muted">{upcoming.length}</span>{/if}</h2>
+        {#if loading && !report}
+          <div class="skeleton" style="height:120px"></div>
+        {:else if upcoming.length === 0}
+          <p class="muted sm">{rules.length ? 'Nothing expected by then.' : 'Add rent, salary or subscriptions as recurring rules to see them here.'}</p>
+        {:else}
+          <p class="sm muted">Tap one to record it when it happens.</p>
+          {#each groups as g (g.key)}
+            <h3 class="month-h">{g.label}</h3>
+            <ul>
+              {#each g.txns as t, i (t.date + t.description + i)}
+                {@const a = amountOf(t)}
+                <li>
+                  <button class="up-row" type="button" onclick={() => editor.openNew(recordDraft(t))}>
+                    <span class="day num"><span class="sr-only">Record </span>{Number(t.date.slice(8))}</span>
+                    <span class="what">
+                      <span>{t.description ? plainDescription(t.description) : `Every ${ruleFor(t)?.period ?? 'time'}`}</span>
+                      <span class="xs muted">{others(t)}</span>
+                    </span>
+                    <span class:muted={!a.own}><Money value={a.amount} color={a.own} /></span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/each}
+          {#if upcoming.length > SHOW}<button class="btn" type="button" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${upcoming.length}`}</button>{/if}
+        {/if}
+      </section>
+    {/if}
   </div>
 
-  {#if error}
-    <ErrorPanel title="hledger couldn't produce the forecast" errors={error.errors} />
-  {:else}
-    <section class="tiles" aria-label="Forecast summary">
-      <div class="tile card">
-        <p class="label">Projected by {lastDayLabel}</p>
-        <p class="big num" class:neg={report && endBalance < 0}>{report ? fmt(endBalance) : '…'}</p>
-        {#if report && lastActual !== null}
-          {@const d = endBalance - lastActual}
-          <p class="delta" class:pos={d >= 0} class:neg={d < 0}><Icon name={d >= 0 ? 'arrow-up' : 'arrow-down'} size={14} /> {fmt(Math.abs(d))} vs {labels[cut - 1]}</p>
-        {/if}
-      </div>
-      <div class="tile card" class:alert={report && lowest.value < 0}>
-        <p class="label">Lowest projected</p>
-        <p class="big num" class:neg={report && lowest.value < 0}>{report ? fmt(lowest.value) : '…'}</p>
-        {#if report}<p class="delta muted">{lowest.date === today ? 'today' : `on ${humanDate(lowest.date)}`}</p>{/if}
-      </div>
-    </section>
-
-    {#if report && lowest.value < 0}
-      <p class="warn-line" role="status"><Icon name="alert" size={16} /> {account} is projected to go below zero on {humanDate(lowest.date)}.</p>
-    {/if}
-
-    <section class="card card-pad" aria-labelledby="fc-chart-h">
-      <header>
-        <h2 id="fc-chart-h">Projected balance</h2>
-        <span class="muted">{account}{commodity ? `, month end, in ${commodity}` : ''}</span>
-      </header>
-      {#if report && values.length}
-        <div class="chart-wrap" bind:clientWidth={plotWidth}>
-          <LineChart title="Projected month-end balance of {account}" {labels} {values} format={fmt} prefix={commodity.length === 1 ? commodity : ''} />
-          <div class="timeline" aria-hidden="true">
-            <span class="actual" style:left="48px" style:width="{Math.max(0, splitX - 48)}px"></span>
-            <span class="future" style:left="{splitX}px" style:right="12px"></span>
-          </div>
-        </div>
-        <p class="note">
-          <span class="key"><span class="sw actual"></span> Recorded{cut > 0 ? ` to ${labels[cut - 1]}` : ''}</span>
-          <span class="key"><span class="sw future"></span> Projected from today ({todayLabel}) by your recurring rules</span>
-        </p>
-        {#if hidden.length}<p class="note muted">Not shown (other commodities, no price to {commodity}): {hidden.join(', ')}.</p>{/if}
-      {:else if report}
-        <p class="muted">No balance to project for {account}.</p>
-      {:else}<div class="skeleton" style="height:220px"></div>{/if}
-    </section>
-
-    <section class="card list" aria-labelledby="fc-up-h">
-      <header class="list-head">
-        <h2 id="fc-up-h">Upcoming</h2>
-        <span class="muted">{upcoming.length} by {lastDayLabel}</span>
-      </header>
-      {#if loading && !report}
-        <div class="pad"><div class="skeleton" style="height:120px"></div></div>
-      {:else if upcoming.length === 0}
-        <p class="pad muted">{rules.length ? 'Nothing projected before the horizon.' : 'No recurring rules yet. Add rent, salary or subscriptions below to project your balance forward.'}</p>
-      {:else}
-        {#each groups as g (g.key)}
-          <h3 class="month-h">{g.label}</h3>
-          <ul class="up">
-            {#each g.txns as t, i (t.date + t.description + i)}
-              {@const a = amountOf(t)}
-              <li>
-                <button class="up-row" type="button" onclick={() => editor.openNew(recordDraft(t))}>
-                  <span class="day num"><span class="sr-only">Record </span>{t.date.slice(8)}</span>
-                  <span class="what">
-                    <span class="desc">{t.description || `Recurring · ${ruleFor(t)?.period ?? 'forecast'}`}</span>
-                    <span class="sub muted">{others(t)}</span>
-                  </span>
-                  <span class="amt" class:muted={!a.own}><Money value={a.amount} color={a.own} /></span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/each}
-        {#if upcoming.length > SHOW}
-          <div class="pad"><button class="btn small ghost" type="button" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${upcoming.length}`}</button></div>
-        {/if}
-        <p class="pad hint muted">Tap one to record it as a real transaction.</p>
-      {/if}
-    </section>
-  {/if}
-
-  <section class="card list" aria-labelledby="fc-rules-h">
-    <header class="list-head">
-      <h2 id="fc-rules-h">Recurring rules</h2>
-      <button class="btn small primary" type="button" onclick={() => openRule(null)} disabled={!app.snapshot}><Icon name="plus" size={16} /> Add rule</button>
-    </header>
-    <p class="pad hint muted">Periodic transactions (<code>~</code>) in your journal. hledger uses the same rules for forecasts and for budget goals.</p>
-    {#if listErrors.length}<div class="pad"><ErrorPanel title="hledger rejected this change; nothing was saved" errors={listErrors} compact /></div>{/if}
-    {#if rules.length === 0}
-      <p class="pad muted">No recurring rules yet.</p>
-    {:else}
-      <ul class="rules">
+  <section class="rules" aria-labelledby="fc-rules-h">
+    <h2 id="fc-rules-h" class={rulesFirst ? 'sr-only' : 'rule'}>Recurring rules</h2>
+    <p class="sm muted">What you expect every week, month or year. Spending rules are also your budget goals.</p>
+    <p class="add"><button class="btn" class:primary={rulesFirst} type="button" onclick={() => openRule(null)} disabled={!app.snapshot || app.readOnly}>Add a rule</button></p>
+    {#if listErrors.length}<ErrorPanel title="hledger rejected this change; nothing was saved" errors={listErrors} compact />{/if}
+    {#if rules.length}
+      <ul>
         {#each rules as r (ruleKey(r))}
-          <li class="rule">
+          <li class="one">
             <div class="rule-head">
-              <div class="rule-title">
-                <strong class="desc">{r.description || 'No description'}</strong>
-                <span class="meta"><span class="badge"><Icon name="repeat" size={12} />&nbsp;{r.period}</span> <a class="mono loc" href="{href('files', r.span.file)}?line={r.span.startLine}">{r.span.file}:{r.span.startLine}</a></span>
-              </div>
-              <div class="rule-actions">
+              <span class="what"><strong>{r.description ? plainDescription(r.description) : app.short(r.postings[0]?.account ?? 'Rule')}</strong><span class="xs muted">{r.period}, in <a href="{href('files', r.span.file)}?line={r.span.startLine}">{r.span.file} line {r.span.startLine}</a></span></span>
+              <span class="rule-actions">
                 <button class="icon-btn" type="button" onclick={() => openRule(r)} aria-label="Edit rule {r.description || r.period}"><Icon name="edit" size={18} /></button>
                 <button class="icon-btn" type="button" onclick={() => openRule(r, true)} aria-label="Duplicate rule {r.description || r.period}"><Icon name="copy" size={18} /></button>
-                <button class="icon-btn danger" type="button" aria-expanded={confirmDelete === ruleKey(r)} onclick={() => (confirmDelete = confirmDelete === ruleKey(r) ? null : ruleKey(r))} aria-label="Delete rule {r.description || r.period}"><Icon name="trash" size={18} /></button>
-              </div>
+                <button class="icon-btn" type="button" aria-expanded={confirmDelete === ruleKey(r)} onclick={() => (confirmDelete = confirmDelete === ruleKey(r) ? null : ruleKey(r))} aria-label="Delete rule {r.description || r.period}"><Icon name="trash" size={18} /></button>
+              </span>
             </div>
             {#if confirmDelete === ruleKey(r)}
               <div class="confirm">
-                <span>Remove this rule from {r.span.file}?</span>
-                <button class="btn small" type="button" onclick={() => (confirmDelete = null)}>Cancel</button>
+                <span>Delete this rule from {r.span.file}?</span>
+                <button class="btn small" type="button" onclick={() => (confirmDelete = null)}>Keep</button>
                 <button class="btn small danger" type="button" onclick={() => removeRule(r)}>Delete</button>
               </div>
             {/if}
             <ul class="postings">
               {#each r.postings as p, i (i)}
-                <li>
-                  <span class="pacct">{p.type === 'virtual' ? `(${p.account})` : p.type === 'balanced-virtual' ? `[${p.account}]` : p.account}</span>
-                  <span class="pamt num" class:muted={!p.amount}>{p.amount ? amountText(p) : 'balance'}</span>
-                </li>
+                <li><span title={p.account}>{app.short(p.account)}</span><span class="num" class:muted={!p.amount}>{p.amount ? amountText(p) : 'the rest'}</span></li>
               {/each}
             </ul>
-            {#if r.comment?.trim()}<p class="rcomment muted">; {r.comment.trim().replace(/\n/g, ' · ')}</p>{/if}
+            {#if r.comment?.trim()}<p class="xs muted">{r.comment.trim().replace(/\n/g, ', ')}</p>{/if}
           </li>
         {/each}
       </ul>
@@ -610,7 +573,7 @@
 
   <div class="mode">
     <button class="chip" type="button" aria-pressed={!textMode} onclick={() => textMode && toggleText()}>Form</button>
-    <button class="chip" type="button" aria-pressed={textMode} onclick={() => !textMode && toggleText()}><Icon name="code" size={16} /> Edit as text</button>
+    <button class="chip" type="button" aria-pressed={textMode} onclick={() => !textMode && toggleText()}>Text</button>
     {#if !editing && journalFiles.length > 1}
       <label class="target">
         <span class="sr-only">Save to file</span>
@@ -703,69 +666,48 @@
 </Sheet>
 
 <style>
-  .forecast { display: grid; gap: 12px; min-width: 0; }
-  .controls { display: grid; gap: 10px; min-width: 0; }
-  .acct { display: grid; gap: 6px; min-width: 0; }
-  .acct select { min-width: 0; width: 100%; text-overflow: ellipsis; }
-  .horizon { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .tile { padding: 14px 16px; display: grid; gap: 4px; min-width: 0; }
-  .tile.alert { border-color: color-mix(in srgb, var(--neg) 40%, var(--border)); }
-  .big { font-size: 1.35rem; font-weight: 750; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .delta { font-size: 0.8rem; display: flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-  .warn-line { display: flex; gap: 8px; align-items: center; color: var(--neg); background: var(--neg-soft); border-radius: var(--radius-s); padding: 10px 12px; font-size: 0.88rem; }
-  section { min-width: 0; }
-  section header { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 10px; margin-bottom: 12px; flex-wrap: wrap; }
-  section h2 { font-size: 1rem; }
-  section header span { font-size: 0.8rem; overflow-wrap: anywhere; }
+  .forecast { display: flex; flex-direction: column; min-width: 0; }
+  .rules-first .rules { order: -1; }
+  .look, section { min-width: 0; }
+  section { margin-bottom: 24px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; padding-bottom: 8px; }
+  .acct { flex: 1 1 10rem; width: auto; max-width: 22rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .hero { font-size: var(--fs-hero); font-weight: 600; line-height: 1.12; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .sm { font-size: var(--fs-s); font-weight: 400; }
+  .xs { font-size: var(--fs-xs); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
   .chart-wrap { position: relative; min-width: 0; }
-  .timeline { position: relative; height: 6px; margin-top: 2px; }
-  .timeline span { position: absolute; top: 0; height: 6px; border-radius: 3px; }
-  .actual { background: var(--chart-1); }
-  .future { background: repeating-linear-gradient(90deg, var(--chart-3) 0 6px, transparent 6px 10px); }
-  .note { font-size: 0.8rem; margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); }
+  .timeline { position: relative; height: 5px; margin-top: 2px; }
+  .timeline span { position: absolute; top: 0; height: 5px; }
+  .actual { background: var(--text); }
+  .future { background: repeating-linear-gradient(90deg, var(--text) 0 5px, transparent 5px 9px); }
+  .note { font-size: var(--fs-xs); margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .key { display: inline-flex; align-items: center; gap: 6px; }
-  .sw { display: inline-block; width: 18px; height: 6px; border-radius: 3px; }
-  .list { overflow: hidden; }
-  .list-head { padding: 14px 16px 0; margin-bottom: 6px !important; align-items: center !important; }
-  .pad { padding: 8px 16px 14px; }
-  .hint { font-size: 0.8rem; }
-  .month-h { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); padding: 10px 16px 4px; border-top: 1px solid var(--border); }
+  .sw { display: inline-block; width: 18px; height: 5px; }
+  .month-h { font-size: var(--fs-xs); padding: 14px 0 5px; border-bottom: 1px solid var(--rule); }
   ul { list-style: none; margin: 0; padding: 0; }
-  .up-row {
-    width: 100%; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: center;
-    padding: 9px 16px; border: 0; background: none; text-align: left; min-height: var(--tap);
-  }
+  li { border-bottom: 1px solid var(--border); }
+  .up-row { width: 100%; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; padding: 9px 0; border: 0; background: none; text-align: left; min-height: var(--tap); }
   .up-row:hover { background: var(--surface-2); }
-  .day { font-weight: 700; color: var(--text-2); }
-  .what { display: grid; min-width: 0; }
-  .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .sub { font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .amt { font-size: 0.92rem; }
-  .rules { border-top: 1px solid var(--border); }
-  .rule { padding: 12px 16px; border-bottom: 1px solid var(--border); display: grid; gap: 8px; min-width: 0; }
-  .rule:last-child { border-bottom: 0; }
-  .rule-head { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; min-width: 0; }
-  .rule-title { display: grid; gap: 4px; min-width: 0; }
-  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.78rem; min-width: 0; }
-  .meta .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; }
-  .loc { color: var(--text-3); font-size: 0.75rem; overflow-wrap: anywhere; }
-  .rule-actions { display: flex; flex-shrink: 0; margin: -6px -8px 0 0; }
-  .icon-btn.danger { color: var(--neg); }
-  .confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.85rem; color: var(--neg); }
+  .day { color: var(--text-3); }
+  .what { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .add { padding: 10px 0 14px; }
+  .rules > ul { border-top: 1px solid var(--border); }
+  .one { padding: 10px 0; }
+  .rule-head { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+  .rule-actions { display: flex; flex-shrink: 0; margin: -8px -12px 0 0; }
+  .confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--fs-s); padding: 6px 0; }
   .confirm span { flex: 1 1 160px; }
-  .postings li { display: flex; justify-content: space-between; gap: 10px; font-size: 0.85rem; padding: 3px 0; min-width: 0; }
-  .pacct { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); min-width: 0; }
-  .pamt { flex-shrink: 0; }
-  .pamt.muted { font-style: italic; }
-  .rcomment { font-size: 0.8rem; overflow-wrap: anywhere; }
-  code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2); padding: 0 4px; border-radius: 4px; }
+  .postings li { display: flex; justify-content: space-between; gap: 14px; font-size: var(--fs-s); padding: 2px 0; border: 0; color: var(--text-2); }
+  .postings li span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .hint { font-size: var(--fs-xs); }
+  code { font-family: var(--mono); font-size: 0.92em; }
 
   /* Sheet form */
   .mode { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
-  .target { margin-left: auto; min-width: 0; font-size: 0.8rem; }
-  .target select { min-height: 34px; padding: 4px 8px; font-size: 0.85rem; max-width: 220px; }
+  .target { margin-left: auto; min-width: 0; font-size: var(--fs-xs); }
+  .target select { min-height: 34px; padding: 4px 8px; font-size: var(--fs-s); max-width: 220px; }
   .form { display: grid; gap: 14px; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   legend { margin-bottom: 6px; }
@@ -773,21 +715,18 @@
   .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .period { margin-top: -6px; overflow-wrap: anywhere; }
   .postings-form { display: grid; gap: 10px; }
-  .phead { display: grid; grid-template-columns: 1fr 1fr; font-size: 0.8rem; font-weight: 600; color: var(--text-2); }
+  .phead { display: grid; grid-template-columns: 1fr 1fr; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
   .posting { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 8px; align-items: start; }
   .pamount { display: grid; grid-template-columns: auto minmax(0, 1fr) 64px; gap: 4px; }
-  .sign { width: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius-s); background: var(--surface-2); font-weight: 700; }
+  .sign { width: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: none; font-weight: 600; }
   .comm { padding: 10px 6px; text-align: center; }
   .rm { width: 36px; height: var(--tap); }
-  .balance { display: flex; gap: 8px; align-items: center; font-size: 0.88rem; min-height: 28px; flex-wrap: wrap; }
-  textarea { font-size: 0.85rem; line-height: 1.5; }
+  .balance { display: flex; gap: 8px; align-items: center; font-size: var(--fs-s); min-height: 28px; flex-wrap: wrap; }
+  textarea { font-size: var(--fs-s); line-height: 1.5; }
   @media (max-width: 560px) {
     .posting { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: 10px; border-bottom: 1px dashed var(--border); }
     .posting .pamount { grid-column: 1 / 2; }
     .posting :global(.ac) { grid-column: 1 / 2; }
     .rm { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
-  }
-  @media (min-width: 640px) {
-    .controls { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
   }
 </style>

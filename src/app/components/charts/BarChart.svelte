@@ -37,7 +37,7 @@
 
 <figure class="chart">
   <div class="legend">
-    {#each series as s (s.name)}<span aria-hidden="true"><i style:background={s.color}></i>{s.name}</span>{/each}
+    {#if series.length > 1}{#each series as s (s.name)}<span aria-hidden="true"><i style:background={s.color}></i>{s.name}</span>{/each}{/if}
     <button class="link" type="button" onclick={() => (showTable = !showTable)} aria-label={showTable ? `Show ${title} as a chart` : `Show ${title} as a table`}>{showTable ? 'Chart' : 'Table'}</button>
   </div>
   {#if showTable}
@@ -67,12 +67,7 @@
             {@const v = s.values[i] ?? 0}
             {@const top = Math.min(y(v), y(0))}
             {@const h = Math.max(v === 0 ? 0 : 1, Math.abs(y(v) - y(0)))}
-            {#if v !== 0}<path
-              d={v >= 0
-                ? `M${gx + (group - inner) / 2 + k * (barW + 2)},${top + h} v${-Math.max(0, h - 4)} q0,-4 4,-4 h${barW - 8} q4,0 4,4 v${Math.max(0, h - 4)} z`
-                : `M${gx + (group - inner) / 2 + k * (barW + 2)},${top} v${Math.max(0, h - 4)} q0,4 4,4 h${barW - 8} q4,0 4,-4 v${-Math.max(0, h - 4)} z`}
-              fill={s.color}
-            />{/if}
+            {#if v !== 0}<rect x={gx + (group - inner) / 2 + k * (barW + 2)} y={top} width={barW} height={h} fill={s.color} />{/if}
           {/each}
           {#if i % labelEvery === 0}
             <text x={gx + group / 2} y={height - 8} text-anchor="middle" class="tick">{l}</text>
@@ -110,23 +105,25 @@
   svg { display: block; overflow: visible; touch-action: pan-y; }
   .grid { stroke: var(--border); stroke-width: 1; }
   .grid.zero { stroke: var(--border-strong); }
-  .tick { fill: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tick { fill: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
   .hoverband { fill: var(--surface-2); }
-  .legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 0.8rem; color: var(--text-2); margin-bottom: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: var(--fs-xs); color: var(--text-2); margin-bottom: 8px; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .legend i, .tip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-  .link { margin-left: auto; background: none; border: 0; color: var(--accent); font-size: 0.8rem; font-weight: 600; padding: 4px; }
+  .legend i, .tip i { width: 10px; height: 10px; border-radius: var(--radius); display: inline-block; }
+  .link { font-size: var(--fs-xs); min-height: 32px; }
+  .legend .link { margin-left: auto; }
   .tip {
     position: absolute; top: 4px; transform: translateX(-50%); pointer-events: none; min-width: 160px;
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-s); box-shadow: var(--shadow-2);
-    padding: 8px 10px; font-size: 0.8rem; display: grid; gap: 3px; z-index: 2;
+    background: var(--surface); border: 1.5px solid var(--rule);
+    padding: 8px 10px; font-size: var(--fs-xs); display: grid; gap: 3px; z-index: 2;
   }
   .tip div { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
   .tip .num { margin-left: auto; color: var(--text); font-weight: 600; padding-left: 12px; }
-  .hint { color: var(--text-3); font-size: 0.72rem; }
+  .hint { color: var(--text-3); font-size: var(--fs-xs); }
   .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-  th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+  table { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
+  th, td { padding: 7px 0; border-bottom: 1px solid var(--border); text-align: right; font-weight: 400; }
+  td + td, th + td, th + th { padding-left: 16px; }
   th:first-child { text-align: left; }
-  thead th { color: var(--text-3); font-weight: 600; }
+  thead th { color: var(--text-3); font-size: var(--fs-xs); }
 </style>

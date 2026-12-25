@@ -1,36 +1,52 @@
 <script lang="ts">
-  import { draftFromTxn } from '$lib/journal/writer';
+  import { draftFromText } from '$lib/journal/writer';
   import { app, SaveError } from '../state/app.svelte';
   import { toasts } from '../state/toast.svelte';
   import { editor } from '../state/editor.svelte';
   import { href } from '../state/router.svelte';
   import { todayISO } from '../lib/amounts';
   import Sheet from './Sheet.svelte';
+  import { splitDescription } from '../lib/names';
+  import { formatAmount } from '$lib/engine/decimal';
   import Money from './Money.svelte';
   import Icon from './Icon.svelte';
 
   const t = $derived(editor.detail);
-  const src = $derived(t ? app.sourceText(t) : null);
+  const src = $derived(t ? app.sourceText(t, editor.detailFiles) : null);
   let showSource = $state(false);
 
-  const STALE = 'This transaction changed elsewhere (a sync or another tab). Close it and open it again.';
   function duplicate() {
-    if (!t || !app.snapshot) return;
-    const cur = app.relocate(t, editor.detailText);
-    if (!cur) return void toasts.show(STALE, { tone: 'error' });
-    const d = draftFromTxn(cur, app.snapshot);
-    // A copy keeps accounts, amounts, notes and status, but not balance assertions
-    // (they would be wrong on the new date) or the secondary date.
-    const { date2: _d2, ...rest } = d;
-    editor.openNew({ ...rest, date: todayISO(), postings: d.postings.map(({ assertion: _a, ...p }) => p) });
+    if (!t || src == null) return;
+    const d = draftFromText(src);
+    // A copy keeps accounts, amounts and notes, but starts unmarked on today's date, without
+    // balance checks (they would be wrong there), the second date, or this one's receipt.
+    const { date2: _d2, status: _s, ...rest } = d;
+    editor.openNew({ ...rest, date: todayISO(), postings: d.postings.map(({ assertion: _a, status: _ps, ...p }) => p) });
   }
+  /** Links in tags and notes (a receipt, an invoice): only web addresses are tappable. */
+  const links = $derived.by(() => {
+    if (!t) return [];
+    const out = new Map<string, string>();
+    for (const [k, v] of [...t.tags, ...t.postings.flatMap((p) => p.tags)]) if (/^https?:\/\/\S+$/i.test(v.trim())) out.set(v.trim(), k);
+    // hledger ends a tag's value at a comma, so take whole addresses from the comments too.
+    for (const c of [t.comment, ...t.postings.map((p) => p.comment)])
+      for (const m of c.matchAll(/(?:([\w-]+):\s*)?(https?:\/\/[^\s<>"]+)/gi)) {
+        const url = m[2]!.replace(/[.,;)]+$/, '');
+        if (![...out.keys()].some((u) => url.startsWith(u))) out.set(url, m[1] ?? 'link');
+      }
+    return [...out].flatMap(([url, name]) => {
+      try {
+        return [{ url, name, host: new URL(url).host }];
+      } catch {
+        return [];
+      }
+    });
+  });
   let confirming = $state(false);
   async function remove() {
     if (!t) return;
-    const cur = app.relocate(t, editor.detailText);
-    if (!cur) return void toasts.show(STALE, { tone: 'error' });
     try {
-      await app.deleteTxn(cur);
+      await app.deleteTxn(t, editor.detailFiles);
       editor.detailOpen = false;
     } catch (e) {
       toasts.show(e instanceof SaveError ? e.errors[0]?.message ?? 'Delete failed' : (e as Error).message, { tone: 'error' });
@@ -40,42 +56,39 @@
   }
 </script>
 
-<Sheet bind:open={editor.detailOpen} title="Transaction" onclose={() => { showSource = false; confirming = false; }}>
+<Sheet bind:open={editor.detailOpen} title={t ? splitDescription(t.description).payee || '(no description)' : ''} onclose={() => { showSource = false; confirming = false; }}>
   {#if t}
-    <div class="head">
-      <div>
-        <p class="date">{t.date}{t.date2 ? ` = ${t.date2}` : ''}</p>
-        <h3>{t.description || '(no description)'}</h3>
-        <p class="meta">
-          {#if t.status === '*'}<span class="badge ok">Cleared</span>{:else if t.status === '!'}<span class="badge warn">Pending</span>{:else}<span class="badge">Unmarked</span>{/if}
-          {#if t.code}<span class="badge">({t.code})</span>{/if}
-          {#each t.tags as [k, v] (k + v)}<span class="badge"><Icon name="tag" size={12} /> {k}{v ? `: ${v}` : ''}</span>{/each}
-        </p>
-      </div>
-    </div>
+    {@const note = splitDescription(t.description).note}
+    <p class="meta">
+      <span class="num">{new Date(t.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{t.date2 ? ` (second date ${t.date2})` : ''}</span>
+      {#if t.status === '!'}<mark>Pending</mark>{:else}<span class="muted">{t.status === '*' ? 'Cleared' : 'Unmarked'}</span>{/if}
+      {#if t.code}<span class="muted">Code {t.code}</span>{/if}
+    </p>
+    {#if note}<p>{note}</p>{/if}
     <ul class="postings">
       {#each t.postings as p, i (i)}
         <li>
-          <a href={href('account', p.account)} onclick={() => (editor.detailOpen = false)}>
-            {p.type === 'virtual' ? `(${p.account})` : p.type === 'balanced-virtual' ? `[${p.account}]` : p.account}
-          </a>
-          <span class="amt"><Money value={p.amount} color />{#if p.inferred}<small class="muted"> inferred</small>{/if}</span>
-          {#if p.amount.some((a) => a.cost)}<span class="sub muted">@ {p.amount.map((a) => a.cost ? `${a.cost.kind === 'total' ? '@' : ''}${a.cost.amount.quantity} ${a.cost.amount.commodity}` : '').join(' ')}</span>{/if}
-          {#if p.assertion}<span class="sub muted">assert = {p.assertion.amount.quantity} {p.assertion.amount.commodity}</span>{/if}
-          {#if p.comment.trim()}<span class="sub muted">; {p.comment.trim()}</span>{/if}
+          <a href={href('account', p.account)} onclick={() => (editor.detailOpen = false)}>{p.type === 'virtual' ? `(${p.account})` : p.type === 'balanced-virtual' ? `[${p.account}]` : p.account}</a>
+          <span class="amt"><Money value={p.amount} /></span>
+          {#each p.amount.filter((a) => a.cost) as a, k (k)}<span class="sub">{a.cost!.kind === 'total' ? 'for' : 'at'} {formatAmount(a.cost!.amount)}{a.cost!.kind === 'total' ? '' : ' each'}</span>{/each}
+          {#if p.assertion}<span class="sub">balance must be {formatAmount(p.assertion.amount)}</span>{/if}
+          {#if p.comment.trim()}<span class="sub">{p.comment.trim()}</span>{/if}
+          {#if p.generated}<span class="sub">added by an automatic rule</span>{/if}
         </li>
       {/each}
     </ul>
-    {#if t.comment.trim()}<p class="comment muted">; {t.comment.trim()}</p>{/if}
+    {#if t.comment.trim()}<p class="comment">{t.comment.trim()}</p>{/if}
+    {#each links as l (l.url)}
+      <p><a class="btn small" href={l.url} target="_blank" rel="noopener noreferrer">Open {l.name === 'link' ? 'link' : l.name} <span class="muted">{l.host}</span></a></p>
+    {/each}
     {#if t.source}
       <p class="loc">
-        <Icon name="file" size={14} />
-        <a href="{href('files', t.source.file)}?line={t.source.startLine}" onclick={() => (editor.detailOpen = false)} class="mono">{t.source.file}:{t.source.startLine}</a>
-        <button class="link" type="button" onclick={() => (showSource = !showSource)}>{showSource ? 'Hide' : 'Show'} source</button>
+        <a href="{href('files', t.source.file)}?line={t.source.startLine}" onclick={() => (editor.detailOpen = false)}>{t.source.file}, line {t.source.startLine}</a>
+        <button class="link" type="button" onclick={() => (showSource = !showSource)}>{showSource ? 'Hide text' : 'Show text'}</button>
       </p>
       {#if showSource && src != null}<pre class="src">{src}</pre>{/if}
     {:else}
-      <p class="muted">Generated by hledger (forecast or auto posting); not in any file.</p>
+      <p class="muted small">Worked out by hledger from a recurring rule; it isn't written in any file.</p>
     {/if}
   {/if}
   {#snippet footer()}
@@ -85,31 +98,25 @@
         <button class="btn" type="button" onclick={() => (confirming = false)}>Keep</button>
         <button class="btn danger" type="button" onclick={remove}>Delete</button>
       {:else}
-      <button class="icon-btn del" type="button" onclick={() => (confirming = true)} disabled={app.readOnly} aria-label="Delete transaction"><Icon name="trash" size={18} /></button>
-      <span style="flex:1"></span>
-      <button class="btn" type="button" onclick={duplicate} disabled={app.readOnly}><Icon name="copy" size={18} /> Duplicate</button>
-      <button class="btn" type="button" onclick={() => t && editor.openEdit(t, true)} disabled={app.readOnly}><Icon name="code" size={18} /> Edit text</button>
-      <button class="btn primary" type="button" onclick={() => t && editor.openEdit(t)} disabled={app.readOnly}><Icon name="edit" size={18} /> Edit</button>
+        <button class="icon-btn" type="button" onclick={() => (confirming = true)} disabled={app.readOnly} aria-label="Delete transaction"><Icon name="trash" size={18} /></button>
+        <span class="gap"></span>
+        <button class="btn" type="button" onclick={() => editor.openEdit(t, true)} disabled={app.readOnly}>Edit text</button>
+        <button class="btn" type="button" onclick={duplicate} disabled={app.readOnly}>Duplicate</button>
+        <button class="btn primary" type="button" onclick={() => editor.openEdit(t)} disabled={app.readOnly}>Edit</button>
       {/if}
     {/if}
   {/snippet}
 </Sheet>
 
 <style>
-  .date { color: var(--text-3); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
-  h3 { font-size: 1.25rem; margin: 2px 0 8px; }
-  .meta { display: flex; gap: 6px; flex-wrap: wrap; }
-  .postings { list-style: none; padding: 0; margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); }
-  .postings li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; }
-  .postings li + li { border-top: 1px solid var(--border); }
-  .postings a { color: var(--text); text-decoration: none; font-weight: 520; word-break: break-word; }
-  .postings a:hover { color: var(--accent); }
-  .amt { text-align: right; font-weight: 600; }
-  .sub { grid-column: 1 / -1; font-size: 0.82rem; }
-  .comment { font-size: 0.9rem; margin-bottom: 10px; }
-  .loc { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text-3); flex-wrap: wrap; }
-  .link { background: none; border: 0; color: var(--accent); font-weight: 600; font-size: 0.85rem; }
-  .ask { margin-right: auto; font-weight: 600; align-self: center; }
-  .del { color: var(--neg); }
-  .src { margin-top: 8px; padding: 12px; background: var(--surface-2); border-radius: var(--radius-s); font-family: var(--mono); font-size: 0.8rem; overflow-x: auto; }
+  .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--fs-s); }
+  .postings { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--rule); }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+  li a { overflow-wrap: anywhere; }
+  .sub { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
+  .comment { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-s); color: var(--text-2); }
+  .loc { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; font-size: var(--fs-s); color: var(--text-3); overflow-wrap: anywhere; }
+  .src { margin: 0; padding: 12px; background: var(--surface-2); border-radius: var(--radius); overflow-x: auto; font-size: var(--fs-s); }
+  .ask { flex: 1; font-size: var(--fs-s); }
+  .gap { flex: 1; }
 </style>

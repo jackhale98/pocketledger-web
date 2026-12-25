@@ -4,13 +4,18 @@
   import { app } from '../state/app.svelte';
   import { valuationOpts } from '../state/settings.svelte';
   import { editor } from '../state/editor.svelte';
-  import { href, router } from '../state/router.svelte';
+  import { href } from '../state/router.svelte';
+  import RenameAccount from '../components/RenameAccount.svelte';
   import Money from '../components/Money.svelte';
-  import Icon from '../components/Icon.svelte';
   import ValueIn from '../components/ValueIn.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
   import { exportCsv } from '../lib/export';
   import { accountQuery } from '$lib/engine/args';
+  import { splitDescription, subline } from '../lib/names';
+  import { dayParts, monthName } from '../lib/periods';
+  import { chartCommodity } from '../lib/primary';
+  import { todayISO } from '../lib/amounts';
+  import { settings } from '../state/settings.svelte';
 
   let { account }: { account: string } = $props();
   let rows = $state.raw<RegisterRow[] | null>(null);
@@ -31,95 +36,140 @@
     const acct = account;
     const begin = all ? null : since;
     if (!rev || !app.engine) return;
-    rows = null;
+    let on = true;
+    if (acct !== loadedFor) rows = null;
     app.engine
       .register(acct, { ...val, ...(begin ? { period: { begin }, accumulation: 'historical' as const } : {}) })
       .then((r) => {
+        if (!on) return;
         rows = r;
+        loadedFor = acct;
         error = null;
       })
-      .catch((e) => (error = e));
+      .catch((e) => {
+        if (on) error = e;
+      });
+    return () => (on = false);
   });
+  let loadedFor = '';
   const shown = $derived(rows ? [...rows].reverse().slice(0, limit) : []);
-  const crumbs = $derived(account.split(':').map((part, i, all) => ({ part, full: all.slice(0, i + 1).join(':') })));
-  const current = $derived(rows?.length ? rows[rows.length - 1]!.balance : []);
+  const today = todayISO();
+  const months = $derived.by(() => {
+    const out: { month: string; rows: { r: RegisterRow; first: boolean }[] }[] = [];
+    let last = '';
+    for (const r of shown) {
+      const month = r.date.slice(0, 7);
+      if (out[out.length - 1]?.month !== month) out.push({ month, rows: [] });
+      out[out.length - 1]!.rows.push({ r, first: r.date !== last });
+      last = r.date;
+    }
+    return out;
+  });
+  const parents = $derived(account.split(':').slice(0, -1).map((part, i, all) => ({ part, full: all.slice(0, i + 1).join(':') })));
+  const children = $derived(app.accounts.filter((a) => a.name.startsWith(account + ':') && a.name.slice(account.length + 1).indexOf(':') < 0 && a.used));
+  /** Entries dated later than today don't count towards today's balance. */
+  const upToToday = $derived(rows?.filter((r) => r.date <= today) ?? []);
+  const balanceNow = $derived(upToToday.length ? upToToday[upToToday.length - 1]!.balance : []);
+  const later = $derived(!!rows && rows.length > upToToday.length);
+  const main = $derived(chartCommodity());
+  /** The other side of the entry. */
+  const others = $derived.by(() => {
+    const m = new Map<number, string>();
+    for (const t of app.txns) m.set(t.index, [...new Set(t.postings.filter((p) => p.account !== account).map((p) => app.short(p.account)))].join(', '));
+    return m;
+  });
 
   async function open(r: RegisterRow) {
     const t = await app.findTxn(r.txnIndex, r.date);
     if (t) editor.show(t);
   }
+  let renaming = $state(false);
+  /** Green for more and red for less only means something where it is your own money. */
+  const ownMoney = $derived(['A', 'C', 'L'].includes(app.accounts.find((a) => a.name === account)?.type ?? 'A'));
 </script>
 
-<nav class="crumbs" aria-label="Account path">
-  <button class="icon-btn" type="button" onclick={() => router.back('accounts')} aria-label="Back"><Icon name="chevron-left" /></button>
-  {#each crumbs as c, i (c.full)}
-    {#if i > 0}<span class="muted">:</span>{/if}
-    {#if i === crumbs.length - 1}<strong>{c.part}</strong>{:else}<a href={href('account', c.full)}>{c.part}</a>{/if}
-  {/each}
-</nav>
+<RenameAccount bind:open={renaming} {account} />
+{#if parents.length}
+  <nav class="crumbs" aria-label="Account path">
+    {#each parents as c (c.full)}<a href={href('account', c.full)}>{c.part}</a><span aria-hidden="true">:</span>{/each}<span>{account.split(':').pop()}</span>
+  </nav>
+{/if}
 
-<div class="summary card card-pad">
-  <div>
-    <p class="label">Balance</p>
-    <p class="big"><Money value={current} /></p>
-  </div>
+<div class="summary">
+  <p class="muted">{settings.v.valuation === 'gain' ? 'Unrealised gain today' : 'Balance today'}</p>
+  <p class="big"><Money value={balanceNow} /></p>
+  {#if later}<p class="muted small">With later-dated entries: <Money value={rows![rows!.length - 1]!.balance} /></p>{/if}
   <div class="actions">
+    <a class="chip" href="{href('reconcile')}?account={encodeURIComponent(account)}">Reconcile</a>
+    <button class="chip" type="button" onclick={() => exportCsv(['register', accountQuery(account)], valuationOpts(), `register-${account.replace(/[^\w]+/g, '-')}`)}>Export CSV</button>
+    <button class="chip" type="button" onclick={() => (renaming = true)} disabled={app.readOnly}>Rename</button>
     <ValueIn />
-    <a class="btn small" href="{href('reconcile')}?account={encodeURIComponent(account)}"><Icon name="check-circle" size={16} /> Reconcile</a>
-    <button class="btn small ghost" type="button" onclick={() => exportCsv(['register', accountQuery(account)], valuationOpts(), `register-${account.replace(/[^\w]+/g, '-')}`)}><Icon name="download" size={16} /> CSV</button>
   </div>
+  {#if children.length}
+    <p class="subs"><span class="muted">Includes</span> {#each children as c, i (c.name)}{#if i},&#32;{/if}<a href={href('account', c.name)}>{c.name.slice(account.length + 1)}</a>{/each}</p>
+  {/if}
 </div>
 
 {#if error}
-  <ErrorPanel title="hledger couldn't produce a register" errors={error.errors} />
+  <ErrorPanel title="hledger couldn't list this account" errors={error.errors ?? [{ kind: 'internal', message: String(error) }]} />
 {:else if !rows}
   <div class="card">{#each Array(6) as _, i (i)}<div class="sk"><div class="skeleton" style="width:60%;height:14px"></div></div>{/each}</div>
 {:else if rows.length === 0}
-  <div class="card card-pad muted">No postings to this account.</div>
+  <div class="card card-pad muted">Nothing has been entered in this account yet.</div>
 {:else}
-  <div class="card table-wrap">
-    <table>
-      <caption class="sr-only">Register for {account}, newest first</caption>
-      <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col" class="r">Amount</th><th scope="col" class="r">Balance</th></tr></thead>
-      <tbody>
-        {#each shown as r, i (i)}
-          <tr class:click={r.txnIndex > 0}>
-            <td class="date num">{r.date}</td>
-            <td class="desc">
-              <button type="button" class="link" onclick={(e) => { e.stopPropagation(); open(r); }} disabled={!r.txnIndex}>{r.description}</button>
-              {#if r.posting.account !== account}<span class="sub">{r.posting.account}</span>{/if}
-              {#if r.posting.status === '*'}<span class="sr-only">cleared</span>{/if}
-            </td>
-            <td class="r"><Money value={r.posting.amount} color /></td>
-            <td class="r bal"><Money value={r.balance} /></td>
-          </tr>
+  {#each months as g, i (g.month)}
+    <section aria-labelledby="r-{g.month}">
+      <header class="month"><h2 id="r-{g.month}">{monthName(g.month)}</h2>{#if i === 0}<p>amount / balance</p>{/if}</header>
+      <ul>
+        {#each g.rows as { r, first }, k (k)}
+          {@const d = splitDescription(r.description)}
+          {@const day = dayParts(r.date)}
+          <li>
+            <button type="button" class="row" onclick={() => open(r)} disabled={!r.txnIndex}>
+              <span class="day"><span class="sr-only">{r.date}</span>{#if first}<span aria-hidden="true"><strong class="num">{day.day}</strong>{day.weekday}</span>{/if}</span>
+              <span class="main">
+                <span class="title">{d.payee || '(no description)'}</span>
+                <span class="sub">{#if r.posting.status === '!'}<mark>Pending</mark> {/if}{subline(d.note.toLowerCase() === app.short(account).toLowerCase() ? '' : d.note, others.get(r.txnIndex) ?? '', r.posting.account !== account ? `in ${app.short(r.posting.account)}` : '')}</span>
+              </span>
+              <span class="amt">
+                <Money value={r.posting.amount} color={ownMoney} signed={false} plain={main} />
+                <small><span class="sr-only">balance </span><Money value={r.balance} plain={main} /></small>
+              </span>
+            </button>
+          </li>
         {/each}
-      </tbody>
-    </table>
-    {#if rows.length > limit}<button class="btn small ghost more" type="button" onclick={() => (limit += 300)}>Show more</button>
-    {:else if since && !all}<button class="btn small ghost more" type="button" onclick={() => (all = true)}>Showing since {since} · show all history</button>{/if}
-  </div>
+      </ul>
+    </section>
+  {/each}
+  {#if rows.length > limit}<p class="more"><button class="btn small" type="button" onclick={() => (limit += 300)}>Show more</button></p>
+  {:else if since && !all}<p class="more"><button class="btn small" type="button" onclick={() => (all = true)}>Show entries before {monthName(since)}</button></p>{/if}
 {/if}
 
 <style>
-  .crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: -4px 0 10px -8px; font-size: 0.95rem; }
-  .crumbs a { color: var(--text-2); }
-  .summary { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-  .big { font-size: 1.6rem; font-weight: 750; }
-  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-  th { text-align: left; font-size: 0.75rem; color: var(--text-3); font-weight: 650; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-  td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  .r { text-align: right; }
-  .date { white-space: nowrap; color: var(--text-2); }
-  .desc { min-width: 160px; }
-  .link { background: none; border: 0; padding: 0; text-align: left; font-weight: 560; color: var(--text); }
-  .link:hover:not(:disabled) { color: var(--accent); text-decoration: underline; }
-  .sub { display: block; font-size: 0.78rem; color: var(--text-3); }
-  .bal { color: var(--text-2); }
-  tr.click:hover td { background: var(--surface-2); }
-  .more { margin: 8px auto; display: flex; }
-  .sk { padding: 18px 16px; border-bottom: 1px solid var(--border); }
-  @media (max-width: 560px) { .date { font-size: 0.8rem; } td, th { padding: 9px 8px; } }
+  .crumbs { display: flex; gap: 4px; flex-wrap: wrap; font-size: var(--fs-s); color: var(--text-3); }
+  .summary { padding: 8px 0 14px; }
+  .big { font-size: var(--fs-hero); line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .actions { display: flex; gap: 0 22px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  .subs { font-size: var(--fs-s); margin-top: 6px; overflow-wrap: anywhere; }
+  .month {
+    position: sticky; top: calc(54px + var(--safe-t)); z-index: 1; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    padding: 8px 0 6px; background: var(--bg); border-bottom: 1.5px solid var(--rule); font-size: var(--fs-xs);
+  }
+  .month h2 { font-size: var(--fs-xs); }
+  .month p { color: var(--text-3); }
+  section + section { padding-top: 14px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { border-bottom: 1px solid var(--border); }
+  .row { width: 100%; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 10px 0 9px; border: 0; background: none; text-align: left; min-height: 56px; }
+  .row:not(:disabled):hover { background: var(--surface-2); }
+  .row:disabled { cursor: default; color: inherit; }
+  .day { font-size: 0.75rem; color: var(--text-3); }
+  .day strong { display: block; font-size: var(--fs-l); line-height: 1.2; color: var(--text); }
+  .main { display: grid; min-width: 0; gap: 1px; }
+  .title, .sub { overflow-wrap: anywhere; }
+  .sub, .amt small { font-size: var(--fs-xs); color: var(--text-3); }
+  .amt { display: grid; justify-items: end; gap: 1px; }
+  .more { display: flex; justify-content: center; padding: 14px; }
+  .sk { padding: 20px 0; border-bottom: 1px solid var(--border); }
+  @media (min-width: 960px) { .month { top: 62px; } .row { grid-template-columns: 3.2rem minmax(0, 1fr) auto; padding-inline: 4px; } }
 </style>

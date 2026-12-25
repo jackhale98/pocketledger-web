@@ -18,15 +18,15 @@
 <style>
   .toasts {
     position: fixed; z-index: 60; left: 50%; transform: translateX(-50%);
-    bottom: calc(var(--nav-h) + 90px + var(--safe-b)); display: grid; gap: 8px; width: min(440px, calc(100vw - 24px));
+    bottom: calc(var(--nav-h) + 12px + var(--safe-b)); display: grid; gap: 8px; width: min(440px, calc(100vw - 24px));
   }
   .toast {
     display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--radius);
-    background: var(--text); color: var(--bg); box-shadow: var(--shadow-2); font-size: 0.9rem; animation: in 200ms var(--ease);
+    background: var(--text); color: var(--bg); font-size: var(--fs-s); animation: in 200ms var(--ease);
   }
-  .toast.error { background: var(--neg); color: #fff; }
+  .toast.error { background: #a51d13; color: #fff; }
   .toast span { flex: 1; }
-  button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; padding: 4px 6px; }
+  button { background: none; border: 0; color: inherit; font-weight: 600; text-decoration: underline; padding: 4px 6px; }
   @keyframes in { from { transform: translateY(10px); opacity: 0; } }
   @media (min-width: 960px) { .toasts { bottom: 24px; } }
 </style>

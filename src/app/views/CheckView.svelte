@@ -4,17 +4,16 @@
   import { app } from '../state/app.svelte';
   import { settings } from '../state/settings.svelte';
   import { href } from '../state/router.svelte';
-  import Icon from '../components/Icon.svelte';
 
   const CHECKS = [
-    { id: 'accounts', label: 'Accounts declared', desc: 'Every account used has an account directive.' },
-    { id: 'commodities', label: 'Commodities declared', desc: 'Every commodity has a commodity directive.' },
-    { id: 'payees', label: 'Payees declared', desc: 'Every payee has a payee directive.' },
-    { id: 'ordereddates', label: 'Dates in order', desc: 'Transactions in each file are in date order.' },
-    { id: 'uniqueleafnames', label: 'Unique leaf names', desc: 'No two accounts share a last name part.' },
-    { id: 'balancednoautoconversion', label: 'No auto conversion', desc: 'Multi-commodity transactions state their costs.' },
-    { id: 'tags', label: 'Tags declared', desc: 'Every tag has a tag directive.' },
-    { id: 'recentassertions', label: 'Recent assertions', desc: 'Balance-asserted accounts were asserted recently.' },
+    { id: 'accounts', label: 'Accounts are declared', desc: 'Catches misspelled account names.' },
+    { id: 'commodities', label: 'Currencies are declared', desc: 'Catches stray symbols, such as USD beside $.' },
+    { id: 'payees', label: 'Payees are declared', desc: 'Every payee is on your list.' },
+    { id: 'tags', label: 'Tags are declared', desc: 'Every tag is on your list.' },
+    { id: 'ordereddates', label: 'Dates are in order', desc: 'Entries in each file run from oldest to newest.' },
+    { id: 'recentassertions', label: 'Balances were checked recently', desc: 'Accounts you reconcile haven\'t been left too long.' },
+    { id: 'uniqueleafnames', label: 'Last names are unique', desc: 'No two accounts end in the same word.' },
+    { id: 'balanced', label: 'Exchange rates are written down', desc: 'Entries in two currencies state the cost.' },
   ];
   let results = $state<Record<string, EngineError[] | 'running' | undefined>>({});
 
@@ -34,44 +33,38 @@
   }
 </script>
 
-<div class="head">
-  <p class="muted">Parsing, balancing and balance assertions are always checked. Enforced checks also block saving.</p>
-  <button class="btn primary small" type="button" onclick={runAll} disabled={!app.ready}><Icon name="shield" size={16} /> Run all</button>
-</div>
-<ul class="card list">
+<p class="intro">Every load and save already checks that entries can be read, balance, and agree with recorded balances. These go further.</p>
+<p><button class="btn primary small" type="button" onclick={runAll} disabled={!app.ready}>Run all</button></p>
+<ul>
   {#each CHECKS as c (c.id)}
     {@const r = results[c.id]}
     <li>
       <div class="row">
-        <span class="st" aria-hidden="true">
-          {#if r === 'running'}<span class="spin"></span>{:else if r && r.length === 0}<span class="pos"><Icon name="check-circle" /></span>{:else if r}<span class="neg"><Icon name="alert" /></span>{:else}<span class="muted"><Icon name="info" /></span>{/if}
-        </span>
-        <div class="t"><strong>{c.label}</strong><small class="muted">{c.desc} <code>{c.id}</code></small></div>
-        <button class="btn small" type="button" onclick={() => run(c.id)} disabled={!app.ready}>Check</button>
+        <span class="t"><strong>{c.label}</strong><small class="muted">{c.desc} <code>{c.id}</code></small></span>
+        <span role="status">{#if r === 'running'}<span class="muted">Checking…</span>{:else if r}{#if r.length}<span class="neg">Failed</span>{:else}<span class="pos">Passed</span>{/if}{/if}</span>
+        <button class="link" type="button" onclick={() => run(c.id)} disabled={!app.ready} aria-label="Check: {c.label}">Check</button>
       </div>
-      <label class="enf"><input type="checkbox" checked={settings.v.strictChecks.includes(c.id)} onchange={(e) => toggleStrict(c.id, (e.currentTarget as HTMLInputElement).checked)} /> Enforce when saving</label>
+      <label><input type="checkbox" checked={settings.v.strictChecks.includes(c.id)} onchange={(e) => toggleStrict(c.id, (e.currentTarget as HTMLInputElement).checked)} /> Refuse to save when it fails</label>
       {#if r && r !== 'running' && r.length}
         {#each r as e, i (i)}
-          {#if e.file}<a class="loc mono" href="{href('files', e.file)}?line={e.line ?? 1}">{e.file}:{e.line}</a>{/if}
-          <pre>{e.message}</pre>
+          {#if e.file}<a class="loc" href="{href('files', e.file)}?line={e.line ?? 1}">{e.file} line {e.line}</a>{/if}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <pre tabindex="0">{e.message}</pre>
         {/each}
       {/if}
-      <span class="sr-only" role="status">{r === 'running' ? 'Running' : r ? (r.length ? 'Failed' : 'Passed') : ''}</span>
     </li>
   {/each}
 </ul>
 
 <style>
-  .head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; font-size: 0.88rem; }
-  .list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
-  li { padding: 12px 16px; }
-  li + li { border-top: 1px solid var(--border); }
-  .row { display: flex; gap: 12px; align-items: center; }
-  .t { flex: 1; display: grid; }
-  code { font-family: var(--mono); font-size: 0.78rem; }
-  .enf { display: flex; gap: 8px; align-items: center; font-size: 0.82rem; color: var(--text-2); margin: 6px 0 0 36px; }
-  .loc { display: block; margin: 8px 0 4px 36px; font-size: 0.8rem; }
-  pre { margin: 4px 0 0 36px; padding: 10px; background: var(--neg-soft); border-radius: var(--radius-s); font-family: var(--mono); font-size: 0.78rem; white-space: pre-wrap; }
-  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); display: inline-block; animation: s 0.8s linear infinite; }
-  @keyframes s { to { transform: rotate(360deg); } }
+  .intro { max-width: 40rem; padding: 4px 0 12px; }
+  ul { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1.5px solid var(--rule); }
+  li { padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .row { display: flex; gap: 14px; align-items: flex-start; }
+  .t { flex: 1; min-width: 0; display: grid; }
+  small { font-size: var(--fs-s); }
+  code { font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+  label { display: flex; gap: 10px; align-items: center; font-size: var(--fs-s); min-height: 36px; }
+  .loc { font-size: var(--fs-s); }
+  pre { margin: 4px 0; padding: 10px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

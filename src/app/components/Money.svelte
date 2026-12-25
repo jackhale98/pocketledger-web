@@ -9,10 +9,12 @@
     signed = false,
     precision,
     zero = '0',
-  }: { value: MixedAmount; color?: boolean; invert?: boolean; signed?: boolean; precision?: number; zero?: string } = $props();
+    plain = '',
+  }: { value: MixedAmount; color?: boolean; invert?: boolean; signed?: boolean; precision?: number; zero?: string; /** Leave this commodity's symbol off (long lists all in one currency). */ plain?: string } = $props();
 
   // One line per commodity, as hledger displays it (lots with different costs are summed).
   const shown = $derived(sumMixed(value).filter((a) => !isZero(a.quantity)));
+  const text = (a: MixedAmount[number]) => (plain && a.commodity === plain ? { ...a, commodity: '' } : a);
 </script>
 
 <span class="money amount">
@@ -21,8 +23,8 @@
   {:else}
     {#each shown as a, i (i)}
       {@const neg = isNegative(a.quantity) !== invert}
-      <span class:pos={color && !neg} class:neg={color && neg}
-        >{formatAmount(invert ? { ...a, quantity: a.quantity.startsWith('-') ? a.quantity.slice(1) : '-' + a.quantity } : a, {
+      <span class:pos={color && !neg}
+        >{formatAmount(text(invert ? { ...a, quantity: a.quantity.startsWith('-') ? a.quantity.slice(1) : '-' + a.quantity } : a), {
           signed,
           ...(precision != null ? { precision } : {}),
         })}</span
@@ -33,8 +35,11 @@
 
 <style>
   .money {
-    white-space: nowrap;
-    text-align: right;
     display: inline-block;
+    text-align: right;
+    max-width: 100%;
+  }
+  .money > span {
+    white-space: nowrap;
   }
 </style>

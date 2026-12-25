@@ -20,33 +20,34 @@
   }
 </script>
 
-<form class="cons card" onsubmit={(e) => { e.preventDefault(); void run(); }}>
-  <span class="prompt mono" aria-hidden="true">hledger</span>
-  <label class="sr-only" for="cons-in">hledger command</label>
-  <input id="cons-in" class="mono" bind:value={cmd} autocomplete="off" autocapitalize="off" spellcheck="false" />
+<form class="cons" onsubmit={(e) => { e.preventDefault(); void run(); }}>
+  <label for="cons-in" class="mono">hledger</label>
+  <input id="cons-in" class="mono" bind:value={cmd} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="hledger command" />
   <button class="btn primary small" type="submit" disabled={busy || !app.ready}>{busy ? 'Running…' : 'Run'}</button>
 </form>
 <div class="ex" role="group" aria-label="Examples">
-  {#each EXAMPLES as e (e)}<button class="chip mono" type="button" onclick={() => { cmd = e; void run(e); }}>{e}</button>{/each}
+  {#each EXAMPLES as e (e)}<button class="link mono" type="button" onclick={() => { cmd = e; void run(e); }}>{e}</button>{/each}
 </div>
-<p class="muted note">Runs the real hledger {__ENGINE__.hledger} on the open journal. Commands that write files or use the network are disabled.</p>
+<p class="muted note">hledger {__ENGINE__.hledger} on the open journal. Commands that write files or use the network are turned off.</p>
 {#each history as h, i (i)}
-  <section class="card out" aria-label="Output of {h.cmd}">
-    <header class="mono"><span>$ hledger {h.cmd}</span><span class="muted">{h.code === 0 ? '' : `exit ${h.code} · `}{Math.round(h.ms)} ms</span></header>
-    {#if h.out}<pre>{h.out}</pre>{/if}
+  <section aria-label="Output of {h.cmd}">
+    <h2 class="mono">hledger {h.cmd} <span class="muted">{h.code === 0 ? '' : `failed, `}{Math.round(h.ms)} ms</span></h2>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    {#if h.out}<pre tabindex="0">{h.out}</pre>{/if}
     {#if h.err}<pre class="err">{h.err}</pre>{/if}
   </section>
 {/each}
 
 <style>
-  .cons { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; }
-  .prompt { color: var(--accent); font-weight: 700; }
-  input { flex: 1; min-width: 0; border: 0; background: none; outline: none; height: 40px; font-size: 0.95rem; }
-  .ex { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
-  .ex .chip { font-size: 0.78rem; height: 28px; }
-  .note { font-size: 0.8rem; margin-bottom: 12px; }
-  .out { margin-bottom: 10px; overflow: hidden; }
-  header { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 0.8rem; border-bottom: 1px solid var(--border); background: var(--surface-2); }
-  pre { margin: 0; padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 0.8rem; line-height: 1.45; }
-  .err { color: var(--neg); white-space: pre-wrap; }
+  .cons { display: flex; align-items: center; gap: 10px; border-top: 1.5px solid var(--rule); border-bottom: 1px solid var(--border); padding: 6px 0; }
+  .cons label { font-weight: 600; }
+  input { flex: 1; min-width: 0; border: 0; background: none; height: 40px; font-size: var(--fs); }
+  .ex { display: flex; gap: 2px 18px; flex-wrap: wrap; margin: 8px 0; }
+  .ex .link { font-weight: 400; min-height: 32px; font-size: var(--fs-xs); }
+  .note { font-size: var(--fs-s); margin-bottom: 16px; }
+  section { margin-bottom: 18px; border-top: 1px solid var(--border); }
+  h2 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 8px 0; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+  h2 span { font-weight: 400; }
+  pre { margin: 0; padding: 4px 0; overflow-x: auto; font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.45; }
+  .err { color: var(--neg); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

@@ -1,19 +1,21 @@
 <script lang="ts">
   import type { FileConflict } from '$lib/contracts/storage';
   import { app } from '../state/app.svelte';
-  import { syncState, syncNow, gitCommit, gitPull, gitPush, refreshGit, resolveConflict } from '../state/sync.svelte';
-  import Icon from './Icon.svelte';
+  import { syncState, syncNow, gitCommit, gitPull, gitPush, refreshGit, resolveConflict, checkResolution, uploadAgain, allowFolder } from '../state/sync.svelte';
+  import ConflictPicker from './ConflictPicker.svelte';
   import Sheet from './Sheet.svelte';
 
   const v = $derived(app.vault);
   let message = $state('Update journal');
   let busy = $state(false);
   let resolving = $state<FileConflict | null>(null);
-  let resolvedText = $state('');
+  let resolvedText = $state<string | null>(null);
   let resolveOpen = $state(false);
+  /** hledger's objections to the settled text. */
+  let problems = $state<{ path: string; message: string }[]>([]);
 
   const when = (t: number | null) => (t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : 'never');
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<unknown>) {
     busy = true;
     try {
       await fn();
@@ -23,36 +25,50 @@
   }
   function openResolver(c: FileConflict) {
     resolving = c;
-    resolvedText = c.merged;
+    resolvedText = null;
+    problems = [];
     resolveOpen = true;
   }
-  const hasMarkers = $derived(/^(<{7}|={7}|>{7})/m.test(resolvedText));
+  async function saveResolution(anyway = false) {
+    const c = resolving;
+    const text = resolvedText;
+    if (!c || text == null) return;
+    await run(async () => {
+      problems = anyway ? [] : await checkResolution(c, text);
+      if (problems.length) return;
+      await resolveConflict(c, text);
+      resolveOpen = false;
+    });
+  }
 </script>
 
-<section class="card sec" aria-labelledby="sync-h">
-  <header>
-    <h2 id="sync-h">Sync</h2>
-    {#if syncState.status === 'syncing'}<span class="badge">Syncing…</span>
-    {:else if syncState.status === 'offline'}<span class="badge warn"><Icon name="cloud-off" size={12} /> Offline</span>
-    {:else if syncState.status === 'error'}<span class="badge err">Error</span>
-    {:else if v?.provider === 'dropbox' || v?.provider === 'github'}<span class="badge ok">Connected</span>{/if}
-  </header>
+<section aria-labelledby="sync-h">
+  <h2 id="sync-h">Sync <span class="state">{#if syncState.status === 'syncing'}Syncing…{:else if syncState.status === 'offline'}Offline{:else if syncState.status === 'error' || syncState.status === 'gone'}<mark>Not syncing</mark>{:else if syncState.status === 'permission'}<mark>Needs permission</mark>{:else if v?.provider === 'dropbox' || v?.provider === 'github'}Connected{/if}</span></h2>
 
   {#if v?.provider === 'local'}
     <p class="muted">This journal lives only in this browser. Download files from <a href="#/files">Files</a>, or add it again from Dropbox or GitHub to sync between devices.</p>
   {:else if v?.provider === 'fsa'}
-    <p class="muted">Saved straight back to the folder you opened. The browser may ask again for permission after a restart.</p>
+    <p class="muted">Changes are written to the folder you opened, and changes made there by other programs are picked up. The browser may ask for permission again after a restart.</p>
+    {#if syncState.status === 'permission'}
+      <button class="btn small primary" type="button" onclick={() => run(allowFolder)} disabled={busy}>Allow access to the folder</button>
+    {:else}
+      {#if syncState.message}<p class="neg small">{syncState.message}</p>{/if}
+      <button class="btn small" type="button" onclick={() => run(syncNow)} disabled={busy || syncState.status === 'syncing'}>Check the folder now</button>
+    {/if}
   {:else if v?.remote?.kind === 'dropbox' || (v?.remote?.kind === 'github' && v.remote.transport === 'rest')}
     <dl class="kv">
-      <dt>Where</dt><dd class="mono small">{v.remote.kind === 'dropbox' ? `Dropbox${v.remote.folder || '/'}` : `${v.remote.url} @ ${v.remote.branch}`}</dd>
+      <dt>Where</dt><dd class="mono small">{v.remote.kind === 'dropbox' ? `Dropbox${v.remote.folder || '/'}` : `${v.remote.url}, branch ${v.remote.branch}`}</dd>
       <dt>Last sync</dt><dd>{when(syncState.lastSync)}</dd>
-      <dt>Waiting to upload</dt><dd>{syncState.pending} file(s)</dd>
+      <dt>Waiting to upload</dt><dd>{syncState.pending === 0 ? 'nothing' : syncState.pending === 1 ? '1 file' : `${syncState.pending} files`}</dd>
     </dl>
     {#if syncState.message}<p class="neg small">{syncState.message}</p>{/if}
-    <button class="btn small" type="button" onclick={() => run(syncNow)} disabled={busy || syncState.status === 'syncing'}><Icon name="sync" size={16} /> Sync now</button>
+    <div class="row">
+      <button class="btn small" type="button" onclick={() => run(syncNow)} disabled={busy || syncState.status === 'syncing'}>Sync now</button>
+      {#if syncState.status === 'gone'}<button class="btn small" type="button" onclick={() => run(uploadAgain)} disabled={busy}>Put this device's files back there</button>{/if}
+    </div>
   {:else if v?.remote?.kind === 'github'}
     <dl class="kv">
-      <dt>Repository</dt><dd class="mono small">{v.remote.url} @ {v.remote.branch}</dd>
+      <dt>Repository</dt><dd class="mono small">{v.remote.url}, branch {v.remote.branch}</dd>
       <dt>Ahead / behind</dt><dd>{syncState.git ? `${syncState.git.ahead} / ${syncState.git.behind}` : '…'}</dd>
     </dl>
     {#if syncState.git?.changed.length}
@@ -65,59 +81,58 @@
     {:else}<p class="muted small">No uncommitted changes.</p>{/if}
     {#if syncState.message}<p class="neg small">{syncState.message}</p>{/if}
     <div class="row">
-      <button class="btn small" type="button" onclick={() => run(gitPull)} disabled={busy}><Icon name="download" size={16} /> Pull</button>
-      <button class="btn small" type="button" onclick={() => run(gitPush)} disabled={busy || !syncState.git?.ahead}><Icon name="upload" size={16} /> Push</button>
-      <button class="btn small ghost" type="button" onclick={() => run(refreshGit)} disabled={busy}><Icon name="refresh" size={16} /> Refresh</button>
+      <button class="btn small" type="button" onclick={() => run(() => gitPull())} disabled={busy}>Pull</button>
+      <button class="btn small" type="button" onclick={() => run(gitPush)} disabled={busy || !syncState.git?.ahead}>Push</button>
+      <button class="btn small ghost" type="button" onclick={() => run(() => refreshGit(true))} disabled={busy}>Refresh</button>
     </div>
   {/if}
 
   {#if syncState.invalid.length}
     <div class="warnbox" role="alert">
-      <strong>Merged changes don't pass hledger, so uploads are paused.</strong>
+      <strong>hledger can't accept the journal as it is now, so uploads are paused.</strong>
       {#each syncState.invalid as i, k (k)}<pre>{i.path}: {i.message}</pre>{/each}
-      <p class="small">Fix the journal (Files or the transaction editor); the next sync uploads once hledger accepts it.</p>
+      <p class="small">This can happen when two people's changes don't fit together, such as an older purchase added after a statement balance was recorded. Correct either entry and uploads start again.</p>
     </div>
   {/if}
   {#if syncState.conflicts.length}
     <div class="warnbox" role="alert">
-      <strong>Changed on both sides</strong>
-      <ul>{#each syncState.conflicts as c (c.path)}<li><span class="mono small">{c.path}</span> <button class="btn small" type="button" onclick={() => openResolver(c)}>Resolve</button></li>{/each}</ul>
+      <strong>Changed in two places</strong>
+      <ul>{#each syncState.conflicts as c (c.path)}<li><span class="mono small">{c.path}</span> <button class="btn small" type="button" onclick={() => openResolver(c)}>Choose</button></li>{/each}</ul>
     </div>
   {/if}
 </section>
 
-<Sheet bind:open={resolveOpen} title="Resolve {resolving?.path ?? ''}" wide>
+<Sheet bind:open={resolveOpen} title="Changed in two places" wide>
   {#if resolving}
-    <p class="small muted">Edit the merged text: keep what's right between the <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>, <code>=======</code> and <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> markers and delete the markers. hledger checks the result before it is uploaded.</p>
-    <div class="row">
-      <button class="btn small" type="button" onclick={() => (resolvedText = resolving!.local)}>Use this device's version</button>
-      <button class="btn small" type="button" onclick={() => (resolvedText = resolving!.remote)}>Use the other version</button>
-    </div>
-    <label class="sr-only" for="resolve-text">Merged text</label>
-    <textarea id="resolve-text" class="input" rows="16" bind:value={resolvedText} spellcheck="false"></textarea>
+    <p class="small muted">Everything else in <span class="mono">{resolving.path}</span> is already combined. Choose what to keep here.</p>
+    <ConflictPicker merged={resolving.merged} mine="This device" theirs="The other version" onresult={(t) => { resolvedText = t; problems = []; }} />
+    {#if problems.length}
+      <div class="warnbox" role="alert">
+        <strong>hledger can't accept this result yet</strong>
+        {#each problems as p, i (i)}<pre>{p.message}</pre>{/each}
+        <button class="btn small" type="button" onclick={() => saveResolution(true)}>Save it here anyway and fix it later</button>
+        <p class="small">Nothing is uploaded until hledger accepts the journal.</p>
+      </div>
+    {/if}
   {/if}
   {#snippet footer()}
     <button class="btn" type="button" onclick={() => (resolveOpen = false)}>Cancel</button>
-    <button class="btn primary" type="button" disabled={hasMarkers} onclick={async () => { if (resolving) await resolveConflict(resolving, resolvedText); resolveOpen = false; }}>
-      {hasMarkers ? 'Remove conflict markers first' : 'Save resolution'}
-    </button>
+    <button class="btn primary" type="button" disabled={resolvedText == null || busy} onclick={() => saveResolution()}>{busy ? 'Checking…' : 'Save'}</button>
   {/snippet}
 </Sheet>
 
 <style>
-  .sec { padding: 16px; margin-bottom: 12px; display: grid; gap: 12px; }
-  header { display: flex; gap: 10px; align-items: center; }
-  h2 { font-size: 1rem; }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 0.9rem; }
+  section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 26px; max-width: 44rem; justify-items: start; }
+  h2 { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: var(--fs); padding-top: 8px; min-height: 42px; border-top: 1.5px solid var(--rule); }
+  .state { font-weight: 400; font-size: var(--fs-s); color: var(--text-3); }
+  .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: var(--fs-s); }
   .kv dt { color: var(--text-3); }
   .kv dd { margin: 0; overflow-wrap: anywhere; }
-  .small { font-size: 0.82rem; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   .row .input { flex: 1; min-width: 160px; }
   .changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .warnbox { background: var(--warn-soft); color: var(--text); border-radius: var(--radius-s); padding: 12px; display: grid; gap: 8px; }
-  .warnbox ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-  .warnbox li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 0.78rem; }
-  code { font-family: var(--mono); }
+  .warnbox { width: 100%; border-left: 4px solid var(--hi); padding: 4px 0 4px 14px; display: grid; gap: 8px; justify-items: start; }
+  .warnbox ul { width: 100%; list-style: none; padding: 0; margin: 0; }
+  .warnbox li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+  pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--fs-xs); }
 </style>

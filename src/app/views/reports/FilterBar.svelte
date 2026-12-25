@@ -1,95 +1,60 @@
 <script lang="ts">
-  // Period, query and valuation filters shared by every Reports tab.
+  // One line shared by every report: the dates, the books, and "Filter" for everything else.
   import { reportFilters as f } from '../../state/reports.svelte';
+  import BookSelect from '../../components/BookSelect.svelte';
+  import RangeSelect from '../../components/RangeSelect.svelte';
   import ValueIn from '../../components/ValueIn.svelte';
-  import Icon from '../../components/Icon.svelte';
-  import type { PresetId } from '../../lib/periods';
+  import { rangeOptions } from '../../lib/periods';
 
-  let { interval = false, forecast = false, period = true }: { interval?: boolean; forecast?: boolean; period?: boolean } = $props();
-  let showQuery = $state(f.query !== '');
+  let { interval = false, forecast = false, period = true, query = true, valuation = false }: { interval?: boolean; forecast?: boolean; period?: boolean; query?: boolean; valuation?: boolean } = $props();
+  let open = $state(false);
   let draft = $state(f.query);
   let t: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const q = draft;
     clearTimeout(t);
     t = setTimeout(() => {
+      if (f.query === q) return;
       f.query = q;
       f.save();
     }, 400);
+    return () => clearTimeout(t);
   });
-  const PRESETS: [PresetId, string][] = [
-    ['this-month', 'This month'],
-    ['last-month', 'Last month'],
-    ['last-3', '3 months'],
-    ['last-6', '6 months'],
-    ['last-12', '12 months'],
-    ['this-year', 'This year'],
-    ['last-year', 'Last year'],
-    ['all', 'All'],
-    ['custom', 'Custom'],
-  ];
-  const set = (p: PresetId) => {
-    f.preset = p;
+  $effect(() => {
+    void [f.preset, f.begin, f.end];
     f.save();
-  };
+  });
+  const on = $derived((query && f.query.trim() ? 1 : 0) + (interval && f.interval !== 'auto' ? 1 : 0) + (forecast && f.forecast ? 1 : 0));
+  const hasMore = $derived(query || interval || forecast || valuation);
 </script>
 
 <div class="bar">
-  {#if period}
-    <div class="chips" role="group" aria-label="Report period">
-      {#each PRESETS as [id, label] (id)}
-        <button class="chip" type="button" aria-pressed={f.preset === id} onclick={() => set(id)}>{label}</button>
-      {/each}
-    </div>
-    {#if f.preset === 'custom'}
-      <div class="custom">
-        <label class="field"><span>From</span><input class="input" type="date" bind:value={f.begin} onchange={() => f.save()} /></label>
-        <label class="field"><span>To (exclusive)</span><input class="input" type="date" bind:value={f.end} onchange={() => f.save()} /></label>
-      </div>
-    {/if}
-  {/if}
-  <div class="row">
-    {#if showQuery}
-      <div class="q">
-        <Icon name="filter" size={16} />
-        <label class="sr-only" for="report-query">Filter every report with an hledger query</label>
-        <input id="report-query" class="mono" bind:value={draft} placeholder="e.g. not:acct:transfers tag:trip" autocomplete="off" spellcheck="false" />
-        <button class="icon-btn small" type="button" aria-label="Clear filter" onclick={() => { draft = ''; showQuery = false; }}><Icon name="x" size={16} /></button>
-      </div>
-    {:else}
-      <button class="link" type="button" onclick={() => (showQuery = true)}><Icon name="filter" size={14} /> Filter…</button>
-    {/if}
-    <span class="grow"></span>
-    {#if forecast}
-      <label class="check"><input type="checkbox" bind:checked={f.forecast} onchange={() => f.save()} /> Forecast</label>
+  {#if period}<RangeSelect bind:value={f.preset} bind:begin={f.begin} bind:end={f.end} options={rangeOptions()} label="Report period" />{/if}
+  {#if hasMore}<button class="chip" type="button" aria-expanded={open} onclick={() => (open = !open)}>{#if on}<mark>Filter {on}</mark>{:else}Filter{/if}</button>{/if}
+  <BookSelect />
+</div>
+{#if open && hasMore}
+  <div class="more">
+    {#if query}
+      <label class="field wide"><span>Only entries matching</span>
+        <input class="input" type="search" bind:value={draft} placeholder="not:acct:transfers tag:trip" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      </label>
     {/if}
     {#if interval}
-      <div class="seg" role="group" aria-label="Chart interval">
-        {#each [['auto', 'Auto'], ['daily', 'D'], ['weekly', 'W'], ['monthly', 'M'], ['quarterly', 'Q']] as [v, l] (v)}
-          <button type="button" aria-pressed={f.interval === v} aria-label={v === 'auto' ? undefined : v} title={v === 'auto' ? 'Choose from the period length' : v} onclick={() => { f.interval = v as typeof f.interval; f.save(); }}>{l}</button>
-        {/each}
-      </div>
+      <label class="field"><span>Steps</span>
+        <select class="input" value={f.interval} onchange={(e) => { f.interval = (e.currentTarget as HTMLSelectElement).value as typeof f.interval; f.save(); }}>
+          <option value="auto">To suit the dates</option><option value="daily">Days</option><option value="weekly">Weeks</option><option value="monthly">Months</option><option value="quarterly">Quarters</option><option value="yearly">Years</option>
+        </select>
+      </label>
     {/if}
-    <ValueIn />
+    {#if valuation}<ValueIn />{/if}
+    {#if forecast}<label class="check"><input type="checkbox" bind:checked={f.forecast} onchange={() => f.save()} /> Include entries expected from recurring rules</label>{/if}
   </div>
-</div>
+{/if}
 
 <style>
-  .bar { display: grid; gap: 8px; margin-bottom: 12px; min-width: 0; }
-  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-  .chips::-webkit-scrollbar { display: none; }
-  .custom { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-  .grow { flex: 1; }
-  .q { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; padding: 0 4px 0 10px; height: 38px; border: 1px solid var(--border-strong); border-radius: var(--radius-s); background: var(--surface); color: var(--text-3); }
-  .q input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--text); font-size: 0.85rem; }
-  .q:focus-within { border-color: var(--accent); }
-  .icon-btn.small { width: 30px; height: 30px; }
-  .link { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: var(--accent); font-weight: 600; font-size: 0.85rem; padding: 8px 2px; }
-  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: var(--text-2); }
-  .check input { accent-color: var(--accent); width: 16px; height: 16px; }
-  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-s); overflow: hidden; }
-  .seg button { border: 0; background: var(--surface); padding: 6px 10px; font-size: 0.8rem; font-weight: 600; color: var(--text-2); min-height: 34px; }
-  .seg button + button { border-left: 1px solid var(--border); }
-  .seg button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-strong); }
+  .bar { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; padding-bottom: 8px; }
+  .more { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 12px; align-items: end; padding: 2px 0 14px; max-width: 46rem; }
+  .wide { grid-column: 1 / -1; }
+  .check { display: flex; align-items: center; gap: 10px; font-size: var(--fs-s); min-height: var(--tap); grid-column: 1 / -1; }
 </style>

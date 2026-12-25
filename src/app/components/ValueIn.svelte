@@ -32,7 +32,7 @@
 {/if}
 
 <style>
-  .vi { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--text-2); font-weight: 600; flex-wrap: wrap; min-width: 0; }
+  .vi { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); font-weight: 600; flex-wrap: wrap; min-width: 0; }
   .cur { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  select { min-height: 34px; padding: 4px 8px; width: auto; max-width: 11rem; font-size: 0.85rem; }
+  select { min-height: 34px; padding: 4px 8px; width: auto; max-width: 11rem; font-size: var(--fs-s); }
 </style>

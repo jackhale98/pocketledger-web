@@ -2,7 +2,8 @@
 // unrealized gain --gain -X C) per account × commodity. Every number comes from hledger; this
 // module only matches rows up and does exact decimal sums and ratios (never floats).
 import type { AmountStyle, BalanceReport, Engine, MixedAmount, QueryOpts } from '$lib/contracts/engine';
-import { decodePrices, decodeRoi, type PricePoint, type RoiRow } from '$lib/engine/decode/text';
+import { queryArgs } from '$lib/engine/args';
+import { decodePrices, decodeRoi, parsePrinted, type MarkOf, type PricePoint, type RoiRow } from '$lib/engine/decode/text';
 import { accountQuery } from '$lib/engine/hledger-engine';
 import { dec, isZero, quantityOf, sumMixed } from '$lib/engine/decimal';
 
@@ -17,7 +18,7 @@ export interface Position {
 }
 
 export interface Holding extends Position {
-  /** hledger -B: cost basis as hledger computes it (sales reduce it at their sale price). */
+  /** hledger -B: with lot tracking the cost of what is still held; without it, purchases less sales at their sale price. */
   cost: MixedAmount;
   /** hledger -X C: market value. */
   value: MixedAmount;
@@ -32,6 +33,8 @@ export interface Holding extends Position {
   gainPct: string | null;
   /** Latest market price of the commodity up to the report date. */
   price: PricePoint | null;
+  /** hledger follows each purchase lot (`lots:` on the commodity), so cost and gain survive a sale. */
+  tracked: boolean;
 }
 
 export interface HoldingTotals {
@@ -101,6 +104,19 @@ export interface HoldingReports {
   value: Record<string, BalanceReport>;
   gain: Record<string, BalanceReport>;
   prices?: PricePoint[];
+  lots?: LotRow[];
+}
+
+/** One line of hledger 2's `holdings` report, which covers lot-tracked commodities only. */
+export interface LotRow {
+  account: string;
+  commodity: string;
+  /** Realised gain in the period (or so far, without a start date); null when nothing was sold. */
+  realised: { quantity: string; commodity: string } | null;
+}
+export function decodeLots(json: string, markOf?: MarkOf): LotRow[] {
+  const rows = JSON.parse(json) as { account: string; commodity: string; rgain: string | null }[];
+  return rows.map((r) => ({ account: r.account, commodity: r.commodity, realised: r.rgain ? parsePrinted(r.rgain, markOf) : null }));
 }
 
 /** Join the per-mode reports into one row per position. */
@@ -122,6 +138,7 @@ export function joinHoldings(r: HoldingReports, currency: string): Holding[] {
       gainIn,
       gainPct: percent(gainIn, costIn),
       price: latest.get(p.commodity) ?? null,
+      tracked: r.lots?.some((l) => l.account === p.account && l.commodity === p.commodity) ?? false,
     };
   });
 }
@@ -151,8 +168,10 @@ export function allocation(hs: Holding[], by: 'commodity' | 'account'): { name: 
 export interface HoldingsQuery {
   /** Valuation currency (the chart currency). */
   currency: string;
-  /** Extra hledger query words (the shared report filter). */
-  query?: string[];
+  /** Queries every holding must also match (the shared report filter, the chosen books). */
+  filters?: string[][];
+  /** How each commodity writes decimals, to read amounts hledger only prints as text. */
+  markOf?: MarkOf;
   /** Report period; holdings are balances at its end (historical, so earlier purchases count). */
   period?: { begin?: string; end?: string };
 }
@@ -169,17 +188,18 @@ export const HOLDINGS_SCOPE = 'type:A';
  *   bal --flat -H type:A cur:^C$ [query] -B                   (cost, per held commodity C)
  *   bal --flat -H type:A cur:^C$ [query] -X <currency>        (market value)
  *   bal --flat -H type:A cur:^C$ [query] --gain -X <currency> (unrealized gain)
+ *   holdings -E -O json -X <currency>                         (lot-tracked commodities: realised gain)
  *   prices -e <end|tomorrow> cur:^(C1|C2…)$                   (latest P price per commodity)
  */
 export async function fetchHoldings(engine: Pick<Engine, 'balance' | 'raw'>, o: HoldingsQuery): Promise<{ holdings: Holding[]; reports: HoldingReports }> {
-  const words = o.query ?? [];
-  const base: QueryOpts = { period: o.period ?? {}, accumulation: 'historical' };
-  const units = await engine.balance({ ...base, query: [HOLDINGS_SCOPE, ...words] });
+  const filters = o.filters ?? [];
+  const base: QueryOpts = { period: o.period ?? {}, accumulation: 'historical', filters };
+  const units = await engine.balance({ ...base, query: [HOLDINGS_SCOPE] });
   const cs = heldCommodities(positions(units, o.currency));
-  const reports: HoldingReports = { units, cost: {}, value: {}, gain: {}, prices: [] };
+  const reports: HoldingReports = { units, cost: {}, value: {}, gain: {}, prices: [], lots: [] };
   await Promise.all(
     cs.map(async (c) => {
-      const q = { ...base, query: [HOLDINGS_SCOPE, curQuery(c), ...words] };
+      const q = { ...base, query: [HOLDINGS_SCOPE, curQuery(c)] };
       const [cost, value, gain] = await Promise.all([
         engine.balance({ ...q, valuation: 'cost' }),
         engine.balance({ ...q, valuation: 'value', valueIn: o.currency }),
@@ -190,16 +210,19 @@ export async function fetchHoldings(engine: Pick<Engine, 'balance' | 'raw'>, o: 
       reports.gain[c] = gain;
     }),
   );
+  // Closed positions too (-E): their realised gains still count.
+  const lots = await engine.raw(['holdings', '-E', '-O', 'json', ...queryArgs({ period: o.period ?? {}, valueIn: o.currency, filters })]);
+  if (lots.code === 0) reports.lots = decodeLots(lots.stdout, o.markOf);
   if (cs.length) {
     const r = await engine.raw(['prices', '-e', o.period?.end ?? 'tomorrow', curQuery(...cs)]);
-    if (r.code === 0) reports.prices = decodePrices(r.stdout);
+    if (r.code === 0) reports.prices = decodePrices(r.stdout, o.markOf);
   }
   return { holdings: joinHoldings(reports, o.currency), reports };
 }
 
 /** Query for the value-vs-cost history: one position, or every held commodity in asset accounts. */
-export function historyQuery(hs: Position[], one: Position | null, words: string[] = []): string[] {
-  return one ? [exactAccountQuery(one.account), curQuery(one.commodity), ...words] : [HOLDINGS_SCOPE, curQuery(...heldCommodities(hs)), ...words];
+export function historyQuery(hs: Position[], one: Position | null): string[] {
+  return one ? [exactAccountQuery(one.account), curQuery(one.commodity)] : [HOLDINGS_SCOPE, curQuery(...heldCommodities(hs))];
 }
 
 /** hledger roi argv for one investment account (as the Account tab runs it). */
@@ -230,4 +253,59 @@ export async function fetchReturns(
     }),
   );
   return out;
+}
+
+/**
+ * Commodities sold at a price other than what they cost on average. hledger then takes the sale off the
+ * cost at the selling price, so without lot tracking the remaining cost and gain are off.
+ */
+export async function soldWithoutLots(engine: Pick<Engine, 'transactions'>, hs: Holding[], period: { begin?: string; end?: string } = {}): Promise<string[]> {
+  const cs = heldCommodities(hs.filter((h) => !h.tracked));
+  if (!cs.length) return [];
+  const txns = await engine.transactions({ query: [HOLDINGS_SCOPE, curQuery(...cs)], ...(period.end ? { period: { end: period.end } } : {}) });
+  const held = new Map<string, { units: ReturnType<typeof dec>; cost: ReturnType<typeof dec> }>();
+  const off = new Set<string>();
+  for (const t of txns)
+    for (const p of t.postings)
+      for (const a of p.amount) {
+        if (!a.cost || !cs.includes(a.commodity)) continue;
+        const units = dec(a.quantity);
+        if (units.isZero()) continue;
+        const each = a.cost.kind === 'unit' ? dec(a.cost.amount.quantity) : dec(a.cost.amount.quantity).div(units.abs());
+        const h = held.get(a.commodity) ?? { units: dec(0), cost: dec(0) };
+        if (units.isNegative() && h.units.gt(0)) {
+          const average = h.cost.div(h.units);
+          if (each.minus(average).abs().gt(average.abs().times(0.0005))) off.add(a.commodity);
+          held.set(a.commodity, { units: h.units.plus(units), cost: h.cost.plus(units.times(average)) });
+        } else held.set(a.commodity, { units: h.units.plus(units), cost: h.cost.plus(units.times(each)) });
+      }
+  return cs.filter((c) => off.has(c));
+}
+
+/**
+ * Ask hledger to follow purchase lots of a commodity: `lots:` on its directive, added if there is none.
+ * Returns the changed files; hledger checks them on save (it needs a price on every purchase and sale).
+ */
+export function trackLots(files: Record<string, string>, order: string[], commodity: string): Record<string, string> {
+  const name = /^[^\s\d.,;:"*@{}()<>=+-]+$/.test(commodity) ? commodity : `"${commodity}"`;
+  for (const f of order) {
+    const lines = (files[f] ?? '').split('\n');
+    const at = lines.findIndex((l) => {
+      const m = /^commodity\s+(.+?)\s*(;.*)?\r?$/.exec(l);
+      return !!m && (m[1] === name || m[1] === commodity || parsePrinted(m[1]!).commodity === commodity);
+    });
+    if (at < 0) continue;
+    const cr = lines[at]!.endsWith('\r') ? '\r' : '';
+    const line = cr ? lines[at]!.slice(0, -1) : lines[at]!;
+    lines[at] = `${line.trimEnd()}${line.includes(';') ? ', lots:' : '  ; lots:'}${cr}`;
+    return { ...files, [f]: lines.join('\n') };
+  }
+  const f = order[0]!;
+  const text = files[f] ?? '';
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  // Next to the other commodity directives, or first in the file.
+  const last = [...text.matchAll(/^commodity[^\n]*(\n[ \t]+[^\n]*)*(\n|$)/gm)].pop();
+  const at = last ? last.index + last[0].length : 0;
+  const before = text.slice(0, at);
+  return { ...files, [f]: `${before}${before && !before.endsWith('\n') ? eol : ''}commodity ${name}  ; lots:${eol}${last ? '' : eol}${text.slice(at)}` };
 }

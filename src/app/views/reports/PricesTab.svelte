@@ -1,17 +1,16 @@
 <script lang="ts">
+  import { shortDate } from '../../lib/periods';
   // Market price history from the journal's P directives (`hledger prices`). Never downloaded.
   import { decodePrices, type PricePoint } from '$lib/engine/decode/text';
   import { app } from '../../state/app.svelte';
   import { reportFilters as f } from '../../state/reports.svelte';
   import LineChart from '../../components/charts/LineChart.svelte';
   import Sheet from '../../components/Sheet.svelte';
-  import Icon from '../../components/Icon.svelte';
   import ErrorPanel from '../../components/ErrorPanel.svelte';
   import type { EngineError } from '$lib/contracts/engine';
-  import { formatAmount } from '$lib/engine/decimal';
   import { app as appState, SaveError } from '../../state/app.svelte';
   import { toasts } from '../../state/toast.svelte';
-  import { parseAmountInput, todayISO } from '../../lib/amounts';
+  import { journalAmount, parseAmountInput, todayISO } from '../../lib/amounts';
   import { chartCommodity, styleOf } from '../../lib/primary';
 
   // ---- add a market price (a `P` directive), since prices are never downloaded
@@ -27,9 +26,9 @@
   const priceFile = $derived.by(() => {
     let best = '';
     let n = 0;
-    for (const [path, text] of Object.entries(appState.files)) {
-      if (!/\.(journal|hledger|ledger|j|prices)$/i.test(path)) continue;
-      const k = (text.match(/^P\s/gm) ?? []).length;
+    // Only files hledger actually reads (a stray .prices file would never be seen).
+    for (const path of appState.engineFiles()) {
+      const k = ((appState.files[path] ?? '').match(/^P\s/gm) ?? []).length;
       if (k > n) [best, n] = [path, k];
     }
     return best || appState.vault?.rootFile || 'main.journal';
@@ -49,13 +48,12 @@
       pErrors = [{ kind: 'internal', message: 'Enter a commodity, a price and the currency it is priced in.' }];
       return;
     }
-    const amount = formatAmount({ commodity: pIn.trim(), quantity: q, style: styleOf(pIn.trim()) }, { group: false });
-    const line = `P ${pDate} ${quote(pComm.trim())} ${amount}`;
+    const line = `P ${pDate} ${quote(pComm.trim())} ${journalAmount(pIn.trim(), q, styleOf(pIn.trim()))}`;
     const text = appState.files[priceFile] ?? '';
     pSaving = true;
     try {
       await appState.applyPatches([{ op: 'append', file: priceFile, text: `${text === '' || text.endsWith('\n') ? '' : '\n'}${line}\n` }], `price ${pComm.trim()}`);
-      toasts.show(`Added ${line} to ${priceFile}`, { tone: 'ok', action: { label: 'Undo', run: () => void appState.undo() } });
+      toasts.show(`${pComm.trim()} price saved`, { tone: 'ok', action: { label: 'Undo', run: appState.undoLast()! } });
       adding = false;
     } catch (e) {
       pErrors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
@@ -69,19 +67,21 @@
   let selected = $state('');
 
   $effect(() => {
-    const rev = app.revision;
     const range = f.range;
-    if (!rev || !app.engine) return;
+    if (!app.revision || !app.engine) return;
+    let on = true;
     const args = ['prices', '--infer-market-prices'];
     if (range.begin) args.push('-b', range.begin);
     if (range.end) args.push('-e', range.end);
-    app.engine.raw(args).then((r) => {
+    void app.engine.raw(args).then((r) => {
+      if (!on) return;
       if (r.code !== 0) error = r.stderr.replace(/^hledger: Error: /, '');
       else {
-        points = decodePrices(r.stdout);
+        points = decodePrices(r.stdout, (c) => styleOf(c).decimalMark);
         error = '';
       }
     });
+    return () => (on = false);
   });
 
   const series = $derived.by(() => {
@@ -103,74 +103,64 @@
   const current = $derived(series.find((s) => s.key === selected) ?? series[0]);
 </script>
 
-<div class="addbar">
-  <button class="btn small primary" type="button" onclick={() => openAdd(current?.commodity ?? '')} disabled={appState.readOnly}><Icon name="plus" size={16} /> Add price</button>
-</div>
-
 {#if error}
-  <p class="card card-pad neg">{error}</p>
+  <p class="neg">{error}</p>
 {:else if !points}
-  <div class="card card-pad"><div class="skeleton" style="height:200px"></div></div>
+  <div class="skeleton" style="height:200px"></div>
 {:else if series.length === 0}
-  <div class="card card-pad empty">
-    <h3>No prices in this period</h3>
-    <p class="muted">PocketLedger never downloads prices. Add market prices to a journal with <code>P</code> directives, e.g. <code>P 2026-11-01 EUR $1.12</code>; costs written with <code>@</code> are used too.</p>
+  <div class="empty">
+    <h2>No prices in this period</h2>
+    <p>Market prices let hledger value shares, funds and foreign money. PocketLedger never downloads them: add one here, or write <code>P 2026-11-01 EUR $1.12</code> in your journal. What you paid (<code>@</code>) counts too.</p>
   </div>
 {:else}
-  <div class="card list">
-    <table>
-      <caption class="sr-only">Latest prices</caption>
-      <thead><tr><th scope="col">Commodity</th><th scope="col">Latest</th><th scope="col">Date</th><th scope="col">Change</th></tr></thead>
-      <tbody>
-        {#each series as s (s.key)}
-          <tr class:sel={current?.key === s.key}>
-            <th scope="row"><button type="button" class="link" onclick={() => (selected = s.key)} aria-pressed={current?.key === s.key}>{s.commodity}</button></th>
-            <td class="num">{s.last.price}</td>
-            <td class="num" class:muted={current?.key !== s.key}>{s.last.date}</td>
-            <td class="num" class:pos={s.change > 0} class:neg={s.change < 0}>{s.pts.length > 1 ? `${s.change > 0 ? '+' : ''}${s.change.toFixed(1)}%` : '—'}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-  {#if current}
-    <section class="card card-pad" aria-labelledby="ph">
-      <h2 id="ph">{current.commodity} in {current.in}</h2>
-      <LineChart title="Price of {current.commodity} in {current.in}" labels={current.pts.map((p) => p.date.slice(2))} values={current.pts.map((p) => Number(p.quantity))} format={(v) => `${v.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${current.in}`} />
-      <p class="muted small">{current.pts.length} price point{current.pts.length === 1 ? '' : 's'}, from P directives and transaction costs.</p>
-    </section>
-  {/if}
+  <table>
+    <caption class="sr-only">Latest prices</caption>
+    <tbody>
+      {#each series as s (s.key)}
+        <tr>
+          <th scope="row"><button type="button" class="chip" onclick={() => (selected = s.key)} aria-pressed={current?.key === s.key}>{s.commodity}</button></th>
+          <td class="num">{s.last.price}<small class="muted">{shortDate(s.last.date)}</small></td>
+          <td class="num ch">{s.pts.length > 1 ? `${s.change > 0 ? '+' : ''}${s.change.toFixed(1)}%` : ''}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/if}
+<p class="add"><button class="btn" type="button" onclick={() => openAdd(current?.commodity ?? '')} disabled={appState.readOnly}>Add a price</button></p>
+{#if current && !error}
+  <section aria-labelledby="ph">
+    <h2 id="ph" class="rule">{current.commodity} in {current.in}</h2>
+    <LineChart title="Price of {current.commodity} in {current.in}" labels={current.pts.map((p) => shortDate(p.date))} values={current.pts.map((p) => Number(p.quantity))} format={(v) => `${v.toLocaleString(undefined, { maximumFractionDigits: 6 })} ${current.in}`} />
+    <p class="muted small">{current.pts.length} price{current.pts.length === 1 ? '' : 's'}, from <code>P</code> lines and what you paid.</p>
+  </section>
 {/if}
 
 <style>
-  .addbar { display: flex; justify-content: flex-end; margin-bottom: 10px; }
-  .pform { display: grid; gap: 12px; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .list { overflow-x: auto; margin-bottom: 12px; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-  th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
-  th:first-child { text-align: left; }
-  thead th { font-size: 0.75rem; color: var(--text-3); font-weight: 650; }
-  tr.sel th, tr.sel td { background: var(--accent-soft); }
-  .link { background: none; border: 0; padding: 0; font-weight: 650; color: var(--text); }
+  .pform { display: grid; gap: 14px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 12px; }
+  table { width: 100%; max-width: 34rem; border-collapse: collapse; border-top: 1.5px solid var(--rule); }
+  th, td { padding: 5px 0 5px 14px; border-bottom: 1px solid var(--border); text-align: right; }
+  th { text-align: left; padding-left: 0; font-weight: 400; }
+  td small { display: block; font-size: var(--fs-xs); }
+  .ch { width: 5rem; }
+  .add { padding: 14px 0 22px; }
   section { min-width: 0; }
-  h2 { font-size: 1rem; margin-bottom: 10px; }
-  .small { font-size: 0.8rem; margin-top: 6px; }
-  .empty { display: grid; gap: 8px; }
-  code { font-family: var(--mono); font-size: 0.85em; }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .small { font-size: var(--fs-xs); margin-top: 6px; }
+  .empty { display: grid; gap: 8px; max-width: 40rem; padding-top: 8px; }
 </style>
 
-<Sheet bind:open={adding} title="Add a market price">
+<Sheet bind:open={adding} title="Add a price">
   {#if pErrors.length}<ErrorPanel title="Not saved" errors={pErrors} compact />{/if}
   <form class="pform" onsubmit={(e) => { e.preventDefault(); void savePrice(); }}>
     <label class="field"><span>Date</span><input class="input" type="date" bind:value={pDate} /></label>
-    <label class="field"><span>Commodity</span><input class="input" list="pl-price-comms" bind:value={pComm} placeholder="e.g. VTI, EUR, BTC" autocapitalize="characters" autocomplete="off" /></label>
+    <label class="field"><span>What</span><input class="input" list="pl-price-comms" bind:value={pComm} placeholder="e.g. VTI, EUR, BTC" autocapitalize="characters" autocomplete="off" /></label>
     <div class="two">
-      <label class="field"><span>Price of one unit</span><input class="input num" inputmode="decimal" bind:value={pPrice} placeholder="0.00" autocomplete="off" /></label>
-      <label class="field"><span>In currency</span><input class="input" list="pl-price-comms" bind:value={pIn} autocapitalize="characters" autocomplete="off" /></label>
+      <label class="field"><span>Price of one</span><input class="input num" inputmode="decimal" bind:value={pPrice} placeholder="0.00" autocomplete="off" /></label>
+      <label class="field"><span>In</span><input class="input" list="pl-price-comms" bind:value={pIn} autocapitalize="characters" autocomplete="off" /></label>
     </div>
     <datalist id="pl-price-comms">{#each priced as c (c)}<option value={c}></option>{/each}</datalist>
-    <p class="muted small">Written as a <code>P</code> directive to <span class="mono">{priceFile}</span>. hledger uses it for market value (“Value in”) and gains.</p>
+    <p class="muted small">Saved as a <code>P</code> line in {priceFile}. hledger uses it for market value and gains.</p>
   </form>
   {#snippet footer()}
     <button class="btn" type="button" onclick={() => (adding = false)}>Cancel</button>

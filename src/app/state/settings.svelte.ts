@@ -1,5 +1,6 @@
 // Per-device preferences (localStorage). Journals and tokens never live here.
 import type { QueryOpts } from '$lib/contracts/engine';
+import { setTaxYearStart } from '../lib/periods';
 
 const KEY = 'pl:settings';
 
@@ -18,6 +19,10 @@ export interface Settings {
   perfOverlay: boolean;
   /** Blur every amount on screen (privacy in public). */
   hideAmounts: boolean;
+  /** Always write whole account names ("expenses:food") instead of the last part. */
+  fullNames: boolean;
+  /** First day of the tax or financial year, MM-DD ('01-01' = calendar year). */
+  yearStart: string;
 }
 
 const defaults: Settings = {
@@ -30,6 +35,8 @@ const defaults: Settings = {
   strictChecks: [],
   perfOverlay: false,
   hideAmounts: false,
+  fullNames: false,
+  yearStart: '01-01',
 };
 
 function read(): Settings {
@@ -37,6 +44,8 @@ function read(): Settings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
     // Before valuation modes existed, choosing a "Value in" commodity meant market value.
     if (saved.valuation === undefined && saved.valueIn) saved.valuation = 'value';
+    // An earlier version called this check by a name hledger doesn't have, which refused every save.
+    if (saved.strictChecks) saved.strictChecks = saved.strictChecks.map((c) => (c === 'balancednoautoconversion' ? 'balanced' : c));
     return { ...defaults, ...saved };
   } catch {
     return { ...defaults };
@@ -45,8 +54,12 @@ function read(): Settings {
 
 class SettingsStore {
   v = $state<Settings>(typeof localStorage !== 'undefined' ? read() : { ...defaults });
+  constructor() {
+    setTaxYearStart(this.v.yearStart);
+  }
   set<K extends keyof Settings>(k: K, value: Settings[K]) {
     this.v[k] = value;
+    if (k === 'yearStart') setTaxYearStart(value as string);
     try {
       localStorage.setItem(KEY, JSON.stringify(this.v));
       if (k === 'hideAmounts') document.documentElement.toggleAttribute('data-private', !!value);

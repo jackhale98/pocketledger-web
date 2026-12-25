@@ -5,7 +5,6 @@
   import { app, SaveError } from '../state/app.svelte';
   import { toasts } from '../state/toast.svelte';
   import Sheet from './Sheet.svelte';
-  import Icon from './Icon.svelte';
   import ErrorPanel from './ErrorPanel.svelte';
 
   let { open = $bindable(false), account }: { open?: boolean; account: string } = $props();
@@ -48,7 +47,7 @@
     errors = null;
     try {
       await app.commitFiles(plan.files, `rename ${account} to ${target}`);
-      toasts.show(`Renamed ${account} to ${target} (${plural(plan.changes.length, 'line')})`, { tone: 'ok', action: { label: 'Undo', run: () => void app.undo() } });
+      toasts.show(`Renamed ${account} to ${target} (${plural(plan.changes.length, 'line')})`, { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
       open = false;
     } catch (e) {
       errors = e instanceof SaveError ? e : new SaveError([{ kind: 'internal', message: (e as Error).message }]);
@@ -72,7 +71,7 @@
     </p>
     {#if clash.length}
       <div class="warn" role="alert">
-        <p><Icon name="alert" size={16} /> <strong>{target}</strong> already exists{clash.length > 1 || clash[0] !== target ? ` (${clash.slice(0, 3).join(', ')}${clash.length > 3 ? '…' : ''})` : ''}. Renaming merges the two: their postings and balances are combined.</p>
+        <p><strong>{target}</strong> already exists{clash.length > 1 || clash[0] !== target ? ` (${clash.slice(0, 3).join(', ')}${clash.length > 3 ? '…' : ''})` : ''}. Renaming merges the two: their postings and balances are combined.</p>
         <label class="check"><input type="checkbox" bind:checked={merge} /> Merge into the existing account</label>
       </div>
     {/if}
@@ -101,20 +100,19 @@
 
 <style>
   .form { display: grid; gap: 12px; }
-  .form > p.muted { font-size: 0.88rem; }
+  .form > p.muted { font-size: var(--fs-s); }
   code { font-family: var(--mono); font-size: 0.85em; }
-  .hint { font-size: 0.88rem; min-height: 1.3em; }
-  .warn { background: var(--warn-soft); color: var(--warn); border-radius: var(--radius-s); padding: 10px 12px; display: grid; gap: 8px; font-size: 0.88rem; }
-  .warn p { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .hint { font-size: var(--fs-s); min-height: 1.3em; }
+  .warn { border-left: 4px solid var(--hi); padding: 2px 0 2px 14px; display: grid; gap: 8px; font-size: var(--fs-s); }
   .check { display: flex; gap: 8px; align-items: center; color: var(--text); }
-  .changes { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-s); max-height: 40vh; overflow: auto; }
-  .changes li { display: grid; gap: 2px; padding: 8px 10px; font-size: 0.8rem; min-width: 0; }
+  .changes { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); max-height: 40vh; overflow: auto; }
+  .changes li { display: grid; gap: 2px; padding: 8px 0; font-size: var(--fs-xs); min-width: 0; }
   .changes li + li { border-top: 1px solid var(--border); }
-  .loc { color: var(--text-3); font-size: 0.75rem; }
-  del, ins { white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; padding: 1px 4px; border-radius: 4px; }
+  .loc { color: var(--text-3); font-size: var(--fs-xs); }
+  del, ins { white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; padding: 1px 4px; border-radius: var(--radius); }
   del { background: var(--neg-soft); color: var(--neg); }
   ins { background: var(--pos-soft); color: var(--pos); }
   del::before { content: '− '; }
   ins::before { content: '+ '; }
-  .more { font-size: 0.82rem; }
+  .more { font-size: var(--fs-xs); }
 </style>

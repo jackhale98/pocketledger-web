@@ -1,6 +1,7 @@
 // Parsing what people type into amount fields, and balancing drafts locally
 // (a hint only: hledger has the final word when the draft is saved).
-import { dec, Decimal } from '$lib/engine/decimal';
+import { dec, Decimal, formatAmount } from '$lib/engine/decimal';
+import { canonicalNumber, parseNumber } from '$lib/journal/writer';
 import type { AmountStyle } from '$lib/contracts/amount';
 
 export interface ParsedAmount {
@@ -29,10 +30,15 @@ export function parseAmountInput(raw: string, decimalMark: '.' | ',' = '.'): Par
   }
   if (commodity) commodity = commodity.replace(/^"|"$/g, '');
   s = s.replace(/\s+/g, '');
+  // The writer's own reading of numbers, so what the form shows is what gets written:
+  // in a comma journal "1.234" is one thousand and "12.50" is twelve and a half.
   const normalise = (t: string) =>
-    decimalMark === ','
-      ? t.replace(/\./g, '').replace(',', '.')
-      : t.replace(/,(?=\d{3}(\D|$))/g, '').replace(',', '.');
+    t.replace(/[.,]?\d[\d.,]*/g, (n) => {
+      if (/^0[.,]\d+$/.test(n)) return n.replace(',', '.');
+      const p = parseNumber(n, decimalMark);
+      if (!p) throw new Error('bad');
+      return canonicalNumber(p);
+    });
   try {
     if (/^=?[\d.,+\-*/()]+$/.test(s) && /[+*/]|\d-\d/.test(s.replace(/^=/, ''))) {
       // A tiny calculator: 12.5+3.20, 3*4.99
@@ -89,6 +95,12 @@ function evalExpr(expr: string): Decimal {
   const v = add();
   if (i !== expr.length) throw new Error('bad');
   return v.toDecimalPlaces(10);
+}
+
+/** An amount to write into a journal: never rounded, no thousands separators, at least the usual decimals. */
+export function journalAmount(commodity: string, q: string, style: AmountStyle): string {
+  const decimals = (q.split('.')[1] ?? '').length;
+  return formatAmount({ commodity, quantity: q, style: { ...style, digitGroups: null } }, { group: false, precision: Math.max(style.precision ?? 0, decimals) });
 }
 
 /** Render a canonical quantity for writing into a journal using a commodity style's decimal mark. */

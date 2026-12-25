@@ -1,8 +1,8 @@
 <script lang="ts">
   // Reconcile an account against a statement: tick the postings on the statement,
   // match the balance, then mark those postings cleared (posting-level `*`, so the
-  // other side of a transfer is untouched) and optionally write a balance assertion.
-  import type { RegisterRow } from '$lib/contracts/engine';
+  // other side of a transfer is untouched) and, when it means something, record the balance.
+  import type { RegisterRow, Txn } from '$lib/contracts/engine';
   import { dec, formatAmount } from '$lib/engine/decimal';
   import { accountQuery } from '$lib/engine/args';
   import { draftFromTxn, writer } from '$lib/journal/writer';
@@ -11,29 +11,43 @@
   import { editor } from '../state/editor.svelte';
   import { router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
-  import { parseAmountInput, todayISO, toJournalNumber } from '../lib/amounts';
+  import { journalAmount, parseAmountInput, todayISO } from '../lib/amounts';
+  import { humanDate, shortDate } from '../lib/periods';
+  import { plainDescription } from '../lib/names';
   import { styleOf } from '../lib/primary';
   import Icon from '../components/Icon.svelte';
   import Money from '../components/Money.svelte';
   import Autocomplete from '../components/Autocomplete.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
 
+  type Row = RegisterRow & { key: string };
   let account = $state(router.route.query.get('account') ?? '');
   let date = $state(todayISO());
   let target = $state('');
   let commodity = $state('');
-  let open = $state.raw<RegisterRow[]>([]);
+  let open = $state.raw<Row[] | null>(null);
   let clearedTotal = $state.raw<{ commodity: string; quantity: string }[]>([]);
-  /** Ticked postings, keyed by content so ticks survive a reload. */
+  /** Ticked postings, by content, so ticks survive a reload. */
   let ticked = $state<Set<string>>(new Set());
-  let assertion = $state(true);
+  let record = $state(true);
+  let anyway = $state(false);
   let busy = $state(false);
   let errors = $state<SaveError | null>(null);
   let search = $state('');
 
   const assetAccounts = $derived(app.accounts.filter((a) => ['A', 'C', 'L'].includes(a.type ?? '') || /^(assets|liabilities)/.test(a.name)).map((a) => a.name));
   const known = $derived(app.accounts.some((a) => a.name === account));
-  const keyOf = (r: RegisterRow) => `${r.date}|${r.description}|${r.posting.account}|${r.posting.amount.map((a) => a.commodity + a.quantity).join(',')}`;
+  const amountKey = (p: { amount: { commodity: string; quantity: string }[] }) => p.amount.map((a) => `${a.commodity} ${dec(a.quantity)}`).join(',');
+  /** Two identical postings on a day are two things to tick: number them. */
+  function keyed(rows: RegisterRow[]): Row[] {
+    const seen = new Map<string, number>();
+    return rows.map((r) => {
+      const k = `${r.date}|${r.description}|${r.posting.account}|${amountKey(r.posting)}`;
+      const n = seen.get(k) ?? 0;
+      seen.set(k, n + 1);
+      return { ...r, key: `${k}|${n}` };
+    });
+  }
   const nextDay = (d: string) => {
     const x = new Date(d + 'T00:00:00Z');
     x.setUTCDate(x.getUTCDate() + 1);
@@ -41,41 +55,53 @@
   };
 
   $effect(() => {
-    const rev = app.revision;
     const a = account;
     const d = date;
-    if (!rev || !app.engine || !known || !d) return;
     const engine = app.engine;
+    if (!app.revision || !engine || !known || !d) return;
+    let on = true;
     const end = nextDay(d);
-    (async () => {
-      // Unmarked + pending postings up to the statement date, and the cleared balance.
-      open = await engine.register(a, { period: { end }, unmarked: true, pending: true });
-      clearedTotal = (await engine.balance({ query: [accountQuery(a)], period: { end }, cleared: true, depth: 1 })).total;
-      const still = new Set(open.map(keyOf));
-      ticked = new Set([...ticked].filter((k) => still.has(k)));
-    })();
+    // Unmarked and pending postings up to the statement date, and the cleared balance.
+    Promise.all([engine.register(a, { period: { end }, unmarked: true, pending: true }), engine.balance({ query: [accountQuery(a)], period: { end }, cleared: true, depth: 1 })])
+      .then(([rows, bal]) => {
+        if (!on) return;
+        open = keyed(rows);
+        clearedTotal = bal.total;
+        const still = new Set(open.map((r) => r.key));
+        ticked = new Set([...ticked].filter((k) => still.has(k)));
+      })
+      .catch((e) => {
+        if (on) errors = new SaveError([{ kind: 'internal', message: (e as Error).message }]);
+      });
+    return () => (on = false);
   });
 
-  const commodities = $derived([...new Set([...clearedTotal.map((a) => a.commodity), ...open.flatMap((r) => r.posting.amount.map((a) => a.commodity))])]);
+  const all = $derived(open ?? []);
+  const commodities = $derived([...new Set([...clearedTotal.map((a) => a.commodity), ...all.flatMap((r) => r.posting.amount.map((a) => a.commodity))])]);
   $effect(() => {
     if (!commodities.includes(commodity) && commodities.length) commodity = commodities[0]!;
   });
   const style = $derived(styleOf(commodity || '$'));
   const qty = (r: RegisterRow) => dec(r.posting.amount.find((a) => a.commodity === commodity)?.quantity ?? '0');
   const cleared = $derived(dec(clearedTotal.find((a) => a.commodity === commodity)?.quantity ?? '0'));
-  const shown = $derived(search.trim() ? open.filter((r) => `${r.description} ${r.posting.account}`.toLowerCase().includes(search.toLowerCase())) : open);
-  const tickedRows = $derived(open.filter((r) => ticked.has(keyOf(r))));
+  const shown = $derived(search.trim() ? all.filter((r) => `${r.description} ${r.posting.account} ${r.posting.amount.map((a) => a.quantity).join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())) : all);
+  const tickedRows = $derived(all.filter((r) => ticked.has(r.key)));
+  const left = $derived(all.filter((r) => !ticked.has(r.key) && !qty(r).isZero()));
   const tickedSum = $derived(tickedRows.reduce((s, r) => s.plus(qty(r)), dec(0)));
-  const targetQ = $derived(parseAmountInput(target, style.decimalMark).quantity);
-  const diff = $derived(targetQ == null ? null : dec(targetQ).minus(cleared.plus(tickedSum)));
+  const typed = $derived(parseAmountInput(target, style.decimalMark));
+  const diff = $derived(typed.quantity == null ? null : dec(typed.quantity).minus(cleared.plus(tickedSum)));
+  const matched = $derived(!!diff?.isZero());
   const f = (v: ReturnType<typeof dec>) => formatAmount({ commodity, quantity: v.toString(), style });
+  /** hledger's assertion is about the whole balance, so it can only hold when nothing is outstanding. */
+  const canRecord = $derived(matched && left.length === 0);
+  const subaccounts = $derived(app.accounts.some((a) => a.name.startsWith(account + ':')));
 
-  function toggle(r: RegisterRow) {
-    const k = keyOf(r);
+  function toggle(r: Row) {
     const s = new Set(ticked);
-    if (s.has(k)) s.delete(k);
-    else s.add(k);
+    if (s.has(r.key)) s.delete(r.key);
+    else s.add(r.key);
     ticked = s;
+    anyway = false;
   }
   function flipSign() {
     const v = target.trim();
@@ -86,59 +112,59 @@
     if (t) editor.show(t);
   }
 
-  async function finish() {
-    if (!app.vault || tickedRows.length === 0) return;
-    const balanced = diff?.isZero() ?? false;
-    if (!balanced && !confirm(`The difference is ${diff ? f(diff) : 'unknown'}. Mark the ${tickedRows.length} ticked posting(s) cleared anyway, without a balance assertion?`)) return;
+  async function finish(withBalance = record) {
+    if (!app.vault || !(tickedRows.length || (canRecord && record))) return;
+    if (!matched && !anyway) {
+      anyway = true;
+      return;
+    }
     busy = true;
     errors = null;
+    const base = app.files;
+    const count = tickedRows.length;
     try {
-      // Find each ticked posting's transaction, then edit bottom-up so earlier spans stay valid.
-      const byTxn = new Map<number, { txn: NonNullable<Awaited<ReturnType<typeof app.findTxn>>>; accounts: string[] }>();
+      const byTxn = new Map<number, { txn: Txn; rows: Row[] }>();
       for (const r of tickedRows) {
-        const t = byTxn.get(r.txnIndex)?.txn ?? (await app.findTxn(r.txnIndex, r.date));
-        if (!t?.source) continue;
-        const entry = byTxn.get(r.txnIndex) ?? { txn: t, accounts: [] };
-        entry.accounts.push(r.posting.account);
+        const entry = byTxn.get(r.txnIndex) ?? { txn: (await app.findTxn(r.txnIndex, r.date))!, rows: [] };
+        if (!entry.txn?.source) throw new Error(`“${plainDescription(r.description)}” of ${r.date} is no longer where it was. Nothing was changed; try again.`);
+        entry.rows.push(r);
         byTxn.set(r.txnIndex, entry);
       }
-      const ordered = [...byTxn.values()].sort((a, b) =>
-        a.txn.source!.file === b.txn.source!.file ? b.txn.source!.startLine - a.txn.source!.startLine : a.txn.source!.file < b.txn.source!.file ? -1 : 1,
-      );
-      let files = { ...app.files };
-      for (const { txn, accounts } of ordered) {
+      // Edit bottom-up so earlier line numbers stay valid.
+      const ordered = [...byTxn.values()].sort((a, b) => (a.txn.source!.file === b.txn.source!.file ? b.txn.source!.startLine - a.txn.source!.startLine : a.txn.source!.file < b.txn.source!.file ? -1 : 1));
+      let files = { ...base };
+      for (const { txn, rows } of ordered) {
         const snap = makeSnapshot(files, app.vault.rootFile);
         const d = draftFromTxn(txn, snap);
-        const want = [...accounts];
-        const postings = d.postings.map((p) => {
-          const i = want.indexOf(p.account);
-          if (i >= 0 && p.status !== '*') {
-            want.splice(i, 1);
-            return { ...p, status: '*' as const };
-          }
-          return p;
-        });
-        files = writer.apply(files, writer.planEdit(snap, txn, { ...d, postings }));
+        const own = txn.postings.filter((p) => !p.generated);
+        const mark = new Set<number>();
+        for (const r of rows) {
+          const free = (i: number) => !mark.has(i) && d.postings[i]?.account === r.posting.account && d.postings[i]!.status !== '*';
+          const same = own.length === d.postings.length ? own.findIndex((p, i) => free(i) && amountKey(p) === amountKey(r.posting)) : -1;
+          const i = same >= 0 ? same : d.postings.findIndex((_, k) => free(k));
+          if (i >= 0) mark.add(i);
+        }
+        files = writer.apply(files, writer.planEdit(snap, txn, { ...d, postings: d.postings.map((p, i) => (mark.has(i) ? { ...p, status: '*' as const } : p)) }));
       }
-      if (assertion && balanced && targetQ != null) {
-        const snap = makeSnapshot(files, app.vault.rootFile);
+      if (withBalance && canRecord && typed.quantity != null) {
         files = writer.apply(
           files,
           writer.planAdd(
-            snap,
+            makeSnapshot(files, app.vault.rootFile),
             {
               date,
               status: '*',
               description: 'Reconciled with statement',
-              postings: [{ account, amount: '0', commodity, assertion: `= ${formatAmount({ commodity, quantity: toJournalNumber(targetQ, style), style }, { group: false })}` }],
+              postings: [{ account, amount: '0', commodity, assertion: `${subaccounts ? '=*' : '='} ${journalAmount(commodity, typed.quantity, style)}` }],
             },
             { targetFile: app.addTargetFile() },
           ),
         );
       }
-      await app.commitFiles(files, `reconcile ${account}`);
-      toasts.show(`Cleared ${tickedRows.length} posting(s) in ${account}`, { tone: 'ok', action: { label: 'Undo', run: () => void app.undo() } });
+      await app.commitFiles(files, `reconcile ${account}`, { base });
+      toasts.show(count ? `${count} cleared in ${app.short(account)}` : `Balance of ${app.short(account)} recorded`, { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
       ticked = new Set();
+      anyway = false;
     } catch (e) {
       errors = e instanceof SaveError ? e : new SaveError([{ kind: 'internal', message: (e as Error).message }]);
     } finally {
@@ -147,102 +173,91 @@
   }
 </script>
 
-<section class="card card-pad setup">
-  <div class="field grow">
+<div class="setup">
+  <div class="field">
     <label class="label" for="rec-acct">Account</label>
     <Autocomplete id="rec-acct" label="Account" bind:value={account} options={assetAccounts} placeholder="assets:checking" />
   </div>
   <label class="field"><span>Statement date</span><input class="input" type="date" bind:value={date} /></label>
   <div class="field">
-    <label class="label" for="rec-bal">Statement balance</label>
+    <label class="label" for="rec-bal">Balance on the statement</label>
     <div class="bal">
-      <button type="button" class="sign" onclick={flipSign} aria-label="Flip sign of statement balance">±</button>
-      <input id="rec-bal" class="input num" inputmode="decimal" autocomplete="off" bind:value={target} placeholder={f(dec(0))} />
+      <button type="button" class="sign" onclick={flipSign} aria-label="Change the sign">±</button>
+      <input id="rec-bal" class="input num" inputmode="decimal" autocomplete="off" bind:value={target} placeholder={f(dec(0))} aria-invalid={!!typed.error} />
       {#if commodities.length > 1}
         <label class="sr-only" for="rec-comm">Currency</label>
         <select id="rec-comm" class="input comm" bind:value={commodity}>{#each commodities as c (c)}<option value={c}>{c}</option>{/each}</select>
       {/if}
     </div>
   </div>
-</section>
+</div>
 
-{#if known}
-  <section class="card card-pad status" aria-live="polite">
-    <div><p class="label">Cleared</p><p class="v num">{f(cleared)}</p></div>
-    <div><p class="label">+ Ticked</p><p class="v num">{f(tickedSum)}</p></div>
-    <div><p class="label">Difference</p>
-      <p class="v num" class:pos={diff?.isZero()} class:neg={diff != null && !diff.isZero()}>{diff == null ? '—' : diff.isZero() ? 'Balanced' : f(diff)}</p>
-    </div>
-  </section>
+{#if !known}
+  <p class="muted sm">Choose the account, then copy the date and closing balance from your statement. Tick each entry the statement shows until nothing is left to find.</p>
+{:else}
+  <div class="status num" aria-live="polite">
+    <span>Cleared and ticked <strong>{f(cleared.plus(tickedSum))}</strong></span>
+    <span class="diff">{#if diff == null}{ticked.size} ticked{:else if matched}<mark>Matches</mark>{:else}<strong>{f(diff.abs())}</strong> {diff.isNegative() ? 'too much' : 'to find'}{/if}</span>
+  </div>
 
-  <section class="card list">
-    <div class="lh card-pad">
-      <h2>Uncleared up to {date} <span class="muted">({open.length})</span></h2>
-      {#if open.length > 8}
-        <label class="sr-only" for="rec-search">Search postings</label>
-        <input id="rec-search" class="input search" type="search" placeholder="Search" autocomplete="off" autocapitalize="off" bind:value={search} />
+  <section aria-label="Not yet cleared">
+    <div class="tools">
+      <h2>Not cleared by {shortDate(date)}{#if all.length}{' '}<span class="muted">{all.length}</span>{/if}</h2>
+      {#if all.length > 8}
+        <label class="sr-only" for="rec-search">Find an entry</label>
+        <input id="rec-search" class="input search" type="search" placeholder="Find" autocomplete="off" autocapitalize="off" bind:value={search} />
       {/if}
+      {#if all.length}<button class="link" type="button" onclick={() => (ticked = ticked.size ? new Set() : new Set(shown.map((r) => r.key)))}>{ticked.size ? 'Untick all' : 'Tick all'}</button>{/if}
     </div>
-    {#if open.length === 0}<p class="card-pad muted">Everything up to this date is cleared.</p>{/if}
+    {#if open && all.length === 0}<p class="muted sm">Everything up to this date is cleared.</p>{/if}
     <ul>
-      {#each shown as r (keyOf(r) + r.txnIndex)}
+      {#each shown as r (r.key)}
         <li>
           <label>
-            <input type="checkbox" checked={ticked.has(keyOf(r))} onchange={() => toggle(r)} />
-            <span class="d num">{r.date}</span>
-            <span class="desc">{r.description}{#if r.posting.status === '!'} <span class="badge warn">Pending</span>{/if}{#if r.posting.account !== account}<small>{r.posting.account}</small>{/if}</span>
-            <span class="amt"><Money value={r.posting.amount} color /></span>
+            <input type="checkbox" checked={ticked.has(r.key)} onchange={() => toggle(r)} />
+            <span class="desc">{plainDescription(r.description)}<small class="muted">{humanDate(r.date)}{#if r.posting.account !== account}, {app.short(r.posting.account)}{/if}{#if r.posting.status === '!'}, <mark>pending</mark>{/if}</small></span>
+            <span><Money value={r.posting.amount} color /></span>
           </label>
-          <button class="icon-btn ed" type="button" onclick={() => edit(r)} aria-label="Open {r.description}"><Icon name="chevron-right" size={18} /></button>
+          <button class="icon-btn" type="button" onclick={() => edit(r)} aria-label="Open {plainDescription(r.description)}"><Icon name="chevron-right" size={18} /></button>
         </li>
       {/each}
     </ul>
-    {#if open.length}
-      <div class="card-pad acts">
-        <button class="btn small ghost" type="button" onclick={() => (ticked = new Set(shown.map(keyOf)))}>Tick all{search ? ' shown' : ''}</button>
-        <button class="btn small ghost" type="button" onclick={() => (ticked = new Set())} disabled={ticked.size === 0}>Clear ticks</button>
-      </div>
-    {/if}
   </section>
 
-  {#if errors}<ErrorPanel title="hledger rejected the reconciliation; nothing was saved" errors={errors.errors} />{/if}
-  <section class="card card-pad finish">
-    <label class="check"><input type="checkbox" bind:checked={assertion} /> Write a balance assertion when balanced (<code>{account} = {target || '…'}</code> on {date})</label>
-    <button class="btn primary" type="button" onclick={finish} disabled={busy || tickedRows.length === 0 || app.readOnly}>
-      <Icon name="check-circle" size={18} /> {diff?.isZero() ? `Mark ${tickedRows.length} cleared` : `Finish anyway (${tickedRows.length})`}
-    </button>
-  </section>
-{:else}
-  <p class="muted hint">Choose an asset or liability account and enter the closing balance from your statement.</p>
+  {#if errors}
+    <ErrorPanel title="hledger rejected this; nothing was saved" errors={errors.errors} />
+    {#if canRecord && record && tickedRows.length}<p class="sm">An entry dated differently can upset the balance check. <button class="link" type="button" disabled={busy} onclick={() => finish(false)}>Clear them without recording the balance</button></p>{/if}
+  {/if}
+  <div class="finish">
+    {#if canRecord}
+      <label class="check"><input type="checkbox" bind:checked={record} /> <span>Also record that the balance was {f(dec(typed.quantity ?? 0))}, so hledger warns you if a later change breaks it</span></label>
+    {:else if matched && left.length}
+      <p class="muted sm">{left.length === 1 ? 'One entry is' : `${left.length} entries are`} still outstanding, so the balance itself won't be recorded: hledger checks the whole account, not just what has cleared.</p>
+    {:else if anyway}
+      <p class="sm" role="status">{diff ? `${f(diff.abs())} is unaccounted for.` : 'There is no statement balance to compare with.'} You can still clear what you ticked and find the rest later.</p>
+    {/if}
+    <button class="btn primary" type="button" onclick={() => finish()} disabled={busy || !(tickedRows.length || (canRecord && record)) || app.readOnly}>{!tickedRows.length ? (canRecord ? 'Record the balance' : 'Mark cleared') : anyway && !matched ? `Clear ${tickedRows.length} anyway` : `Mark ${tickedRows.length} cleared`}</button>
+  </div>
 {/if}
 
 <style>
-  .setup { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 12px; }
-  @media (min-width: 760px) { .setup { grid-template-columns: 2fr 1fr 1.4fr; } }
+  .setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 12px; padding: 4px 0 14px; }
   .bal { display: flex; gap: 6px; }
   .bal .input.num { flex: 1; min-width: 0; }
-  .sign { width: 40px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius-s); background: var(--surface-2); font-weight: 700; }
+  .sign { width: 40px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius); background: none; font-weight: 600; }
   .comm { width: auto; flex: none; }
-  .status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; text-align: center; }
-  .v { font-size: 1.05rem; font-weight: 700; overflow-wrap: anywhere; }
-  .list { overflow: clip; margin-bottom: 12px; }
-  .lh { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .search { width: auto; flex: 1 1 160px; min-height: 36px; padding: 6px 10px; }
-  h2 { font-size: 1rem; }
-  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); max-height: 55vh; overflow: auto; }
-  li { display: flex; align-items: center; }
-  li + li { border-top: 1px solid var(--border); }
-  li label { flex: 1; min-width: 0; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 4px 12px 16px; cursor: pointer; }
-  .ed { width: 40px; height: 40px; flex: none; }
-  .d { font-size: 0.82rem; color: var(--text-2); }
-  .desc { display: grid; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .desc small { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
-  .amt { font-weight: 650; }
-  input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--accent); }
-  .acts { display: flex; gap: 8px; }
-  .finish { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
-  .check { display: flex; gap: 8px; align-items: center; font-size: 0.88rem; }
-  code { font-family: var(--mono); font-size: 0.82rem; }
-  .hint { padding: 8px; }
-  @media (max-width: 520px) { li label { grid-template-columns: auto minmax(0, 1fr) auto; } .d { display: none; } }
+  .sm { font-size: var(--fs-s); }
+  .status { position: sticky; top: calc(54px + var(--safe-t)); z-index: 5; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 10px 0; background: var(--bg); border-top: 1.5px solid var(--rule); border-bottom: 1px solid var(--border); }
+  .tools { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 12px 0 8px; }
+  .tools h2 { flex: 1 1 auto; font-size: var(--fs); }
+  .search { width: auto; flex: 0 1 10rem; min-height: 38px; padding: 6px 10px; }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  li { display: flex; align-items: flex-start; border-bottom: 1px solid var(--border); }
+  li label { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; padding: 10px 0; cursor: pointer; }
+  .icon-btn { width: 34px; margin-right: -10px; color: var(--text-3); }
+  .desc { display: grid; overflow-wrap: anywhere; }
+  small { font-size: var(--fs-xs); }
+  .finish { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; padding: 16px 0; }
+  .finish > :first-child:not(.btn) { flex: 1 1 18rem; max-width: 40rem; }
+  .check { display: flex; gap: 12px; align-items: flex-start; font-size: var(--fs-s); }
 </style>

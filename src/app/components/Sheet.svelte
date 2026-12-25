@@ -3,17 +3,21 @@
   // Uses <dialog> for focus trapping, Esc to close and inert background.
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  import { enterSheet, leaveSheet } from '../state/history';
 
   let {
     open = $bindable(false),
     title,
     wide = false,
+    keepOpen = false,
     onclose,
     children,
     footer,
-  }: { open?: boolean; title: string; wide?: boolean; onclose?: () => void; children: Snippet; footer?: Snippet } = $props();
+  }: { open?: boolean; title: string; wide?: boolean; /** A stray tap outside doesn't close it (something is being typed). */ keepOpen?: boolean; onclose?: () => void; children: Snippet; footer?: Snippet } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
+  /** The press began outside, not in a field (selecting text can end outside). */
+  let pressedOutside = false;
   const id = `sheet-${Math.random().toString(36).slice(2)}`;
 
   $effect(() => {
@@ -28,18 +32,17 @@
   }
 
   // Browser / Android back closes the sheet instead of leaving the page:
-  // opening pushes a history entry; going back pops it and closes.
+  // opening adds a history entry; going back pops it and closes.
   $effect(() => {
     if (!open || typeof window === 'undefined') return;
-    history.pushState({ plSheet: id }, '');
+    enterSheet(id);
     const onPop = () => {
       if (history.state?.plSheet !== id && open) close();
     };
     window.addEventListener('popstate', onPop);
     return () => {
       window.removeEventListener('popstate', onPop);
-      // Closed from the UI: drop our history entry if it is still the current one.
-      if (history.state?.plSheet === id) history.back();
+      leaveSheet(id);
     };
   });
 </script>
@@ -50,7 +53,8 @@
   class:wide
   aria-labelledby={id}
   onclose={() => open && close()}
-  onclick={(e) => e.target === dialog && close()}
+  onpointerdown={(e) => (pressedOutside = e.target === dialog)}
+  onclick={(e) => e.target === dialog && pressedOutside && !keepOpen && close()}
 >
   {#if open}
     <div class="panel">
@@ -66,72 +70,69 @@
 
 <style>
   .sheet {
-    padding: 0;
     border: 0;
-    background: transparent;
-    max-width: 100vw;
-    max-height: 100dvh;
+    padding: 0;
     margin: auto auto 0;
     width: 100%;
+    max-width: 100%;
+    max-height: min(92dvh, 92vh);
+    background: var(--bg);
     color: var(--text);
+    border-top: 1.5px solid var(--rule);
+    overflow: hidden;
   }
   .sheet::backdrop {
-    background: rgb(8 12 10 / 0.45);
-    backdrop-filter: blur(2px);
+    background: rgb(8 10 12 / 0.45);
   }
   .panel {
-    background: var(--surface);
-    border-radius: var(--radius-l) var(--radius-l) 0 0;
-    box-shadow: var(--shadow-3);
-    max-height: 92dvh;
     display: flex;
     flex-direction: column;
-    animation: up 220ms var(--ease);
+    max-height: min(92dvh, 92vh);
   }
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 8px 6px 20px;
-    border-bottom: 1px solid var(--border);
+    gap: 8px;
+    padding: 8px 6px 4px var(--gutter);
   }
-  header h2 {
-    font-size: 1.05rem;
+  h2 {
+    font-size: var(--fs-xl);
+    overflow-wrap: anywhere;
+    min-width: 0;
   }
   .body {
-    padding: 16px 20px;
+    padding: 4px var(--gutter) 18px;
     overflow: auto;
     overscroll-behavior: contain;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    align-content: start;
   }
   footer {
     display: flex;
-    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
-    padding: 12px 20px calc(12px + var(--safe-b));
+    gap: 10px;
+    padding: 12px var(--gutter) calc(12px + var(--safe-b));
     border-top: 1px solid var(--border);
-    background: var(--surface);
-    border-radius: 0 0 var(--radius-l) var(--radius-l);
   }
-  @keyframes up {
-    from {
-      transform: translateY(24px);
-      opacity: 0;
-    }
-  }
-  @media (min-width: 760px) {
+  @media (min-width: 720px) {
     .sheet {
       margin: auto;
-      width: min(560px, 92vw);
+      width: min(560px, calc(100vw - 48px));
+      max-height: min(86dvh, 900px);
+      border: 1.5px solid var(--rule);
+      border-radius: var(--radius);
+      box-shadow: var(--lift);
     }
     .sheet.wide {
-      width: min(880px, 94vw);
+      width: min(820px, calc(100vw - 48px));
     }
     .panel {
-      border-radius: var(--radius-l);
-      max-height: 86dvh;
-    }
-    footer {
-      padding-bottom: 12px;
+      max-height: min(86dvh, 900px);
     }
   }
 </style>

@@ -2,13 +2,14 @@
   import type { Interval, StatementReport } from '$lib/contracts/engine';
   import { EngineCallError } from '$lib/engine/client';
   import { app } from '../state/app.svelte';
-  import { valuationOpts } from '../state/settings.svelte';
+  import { settings, valuationOpts } from '../state/settings.svelte';
   import { href, router } from '../state/router.svelte';
-  import { PRESETS, presetRange, columnLabel, type PresetId } from '../lib/periods';
+  import { presetRange, rangeOptions, columnLabel, type PresetId } from '../lib/periods';
   import Money from '../components/Money.svelte';
+  import RangeSelect from '../components/RangeSelect.svelte';
+  import BookSelect from '../components/BookSelect.svelte';
   import ValueIn from '../components/ValueIn.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
-  import Icon from '../components/Icon.svelte';
   import { exportCsv } from '../lib/export';
 
   type Kind = 'bs' | 'is' | 'cf';
@@ -20,92 +21,113 @@
   const q = router.route.query;
   let kind = $state<Kind>((['bs', 'is', 'cf'] as const).find((k) => k === q.get('kind')) ?? 'bs');
   // A specific period from a link (e.g. a tapped bar on the dashboard).
-  let fixed = $state<{ begin: string; end: string } | null>(q.get('begin') && q.get('end') ? { begin: q.get('begin')!, end: q.get('end')! } : null);
-  let preset = $state<PresetId>('this-year');
+  let begin = $state(q.get('begin') ?? '');
+  let end = $state(q.get('end') ?? '');
+  let preset = $state<PresetId>(q.get('begin') && q.get('end') ? 'custom' : settings.v.yearStart !== '01-01' ? 'tax-year' : 'this-year');
   let interval = $state<'' | Interval>('');
   let depth = $state(2);
+  let more = $state(false);
   let report = $state.raw<StatementReport | null>(null);
   let error = $state.raw<EngineCallError | null>(null);
 
+  const range = $derived(preset === 'custom' ? { ...(begin ? { begin } : {}), ...(end ? { end } : {}) } : presetRange(preset));
+  const opts = $derived({ period: { ...range, ...(interval ? { interval } : {}) }, depth, ...valuationOpts() });
+
   $effect(() => {
-    const rev = app.revision;
-    const opts = {
-      period: { ...(fixed ?? presetRange(preset)), ...(interval ? { interval } : {}) },
-      depth,
-      ...valuationOpts(),
-    };
+    const e = app.view;
+    const o = opts;
     const k = kind;
-    if (!rev || !app.engine) return;
-    const e = app.engine;
-    report = null;
-    (k === 'bs' ? e.balanceSheet(opts) : k === 'is' ? e.incomeStatement(opts) : e.cashFlow(opts))
+    if (!e) return;
+    let on = true;
+    (k === 'bs' ? e.balanceSheet(o) : k === 'is' ? e.incomeStatement(o) : e.cashFlow(o))
       .then((r) => {
+        if (!on) return;
         report = r;
+        shownKind = k;
         error = null;
       })
-      .catch((x) => (error = x));
+      .catch((x) => {
+        if (on) error = x;
+      });
+    return () => (on = false);
   });
+  /** Which statement `report` is (it can lag behind the tab for a moment). */
+  let shownKind = $state<Kind>('bs');
 
   const multi = $derived((report?.columns.length ?? 0) > 1);
-  const netLabel = $derived(kind === 'bs' ? 'Net worth' : kind === 'is' ? 'Net income' : 'Net cash flow');
+  const netLabel = $derived(shownKind === 'bs' ? 'Net worth' : shownKind === 'is' ? 'Net income' : 'Net cash flow');
+  const optionCount = $derived((interval ? 1 : 0) + (depth !== 2 ? 1 : 0));
+  // hledger names every column by its last day; say the same in words.
+  const lastDay = (e: string) => {
+    const d = new Date(e + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  };
+  const long = (d: string) => new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  const span = $derived.by(() => {
+    const c = report?.columns;
+    if (!c?.length) return '';
+    const until = long(lastDay(c[c.length - 1]!.end));
+    return shownKind === 'bs' ? `at ${until}` : `${long(c[0]!.begin)} to ${until}`;
+  });
 </script>
 
-<div class="tabs" role="tablist" aria-label="Statement">
+<div class="kinds no-print" role="tablist" aria-label="Statement">
   {#each KINDS as k (k.id)}
-    <button role="tab" type="button" aria-selected={kind === k.id} onclick={() => (kind = k.id)}>{k.label}</button>
+    <button class="chip" role="tab" type="button" aria-selected={kind === k.id} onclick={() => (kind = k.id)}>{k.label}</button>
   {/each}
 </div>
-
-<div class="controls">
-  {#if fixed}
-    <span class="badge ok">{fixed.begin} – {fixed.end}</span>
-    <button class="btn small ghost" type="button" onclick={() => (fixed = null)}>Clear</button>
-  {/if}
-  <label class="ctl"><span>Period</span>
-    <select class="input" bind:value={preset} onchange={() => (fixed = null)}>{#each PRESETS as p (p.id)}<option value={p.id}>{p.label}</option>{/each}</select>
-  </label>
-  <label class="ctl"><span>Columns</span>
-    <select class="input" bind:value={interval}>
-      <option value="">Single</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option>
-    </select>
-  </label>
-  <label class="ctl"><span>Depth</span>
-    <select class="input" bind:value={depth}>{#each [1, 2, 3, 4, 9] as d (d)}<option value={d}>{d === 9 ? 'All' : d}</option>{/each}</select>
-  </label>
-  <ValueIn />
-  <button class="btn small ghost" type="button" onclick={() => exportCsv([kind, '--flat'], { period: { ...(fixed ?? presetRange(preset)), ...(interval ? { interval } : {}) }, depth, ...valuationOpts() }, { bs: 'balance-sheet', is: 'income-statement', cf: 'cash-flow' }[kind])}><Icon name="download" size={16} /> CSV</button>
+<div class="controls no-print">
+  <RangeSelect bind:value={preset} bind:begin bind:end options={rangeOptions()} label="Period" />
+  <button class="chip" type="button" aria-expanded={more} onclick={() => (more = !more)}>{#if optionCount}<mark>Options {optionCount}</mark>{:else}Options{/if}</button>
+  <BookSelect />
 </div>
+{#if more}
+  <div class="options no-print">
+    <label class="field"><span>Compare by</span>
+      <select class="input" bind:value={interval}><option value="">Whole period</option><option value="monthly">Month</option><option value="quarterly">Quarter</option><option value="yearly">Year</option></select>
+    </label>
+    <label class="field"><span>Detail</span>
+      <select class="input" bind:value={depth}>{#each [1, 2, 3, 4, 99] as d (d)}<option value={d}>{d === 1 ? 'Totals only' : d === 99 ? 'Every account' : `${d} levels`}</option>{/each}</select>
+    </label>
+    <ValueIn />
+  </div>
+{/if}
 
 {#if error}
-  <ErrorPanel title="hledger couldn't produce this statement" errors={error.errors} />
+  <ErrorPanel title="hledger couldn't produce this statement" errors={error.errors ?? [{ kind: 'internal', message: String(error) }]} />
 {:else if !report}
   <div class="card card-pad"><div class="skeleton" style="height:240px"></div></div>
 {:else}
-  <div class="card stmt">
-    <p class="title muted">{report.title}</p>
-    <div class="scroll">
+  <article class="stmt">
+    <header>
+      <h2>{KINDS.find((k) => k.id === shownKind)!.label}{app.bookName ? `, ${app.bookName}` : ''}</h2>
+      <p class="muted">{app.vault?.name ?? ''} {span}</p>
+    </header>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (a wide table must be scrollable by keyboard) -->
+    <div class="scroll" role="region" aria-label="Statement" tabindex={multi ? 0 : undefined}>
       <table>
         <caption class="sr-only">{report.title}</caption>
         {#if multi}
-          <thead><tr><th scope="col" class="acct">Account</th>{#each report.columns as c (c.begin)}<th scope="col">{columnLabel(c.begin, c.end)}</th>{/each}{#if kind !== 'bs'}<th scope="col">Total</th>{/if}</tr></thead>
+          <thead><tr><th scope="col" class="acct"><span class="sr-only">Account</span></th>{#each report.columns as c (c.begin)}<th scope="col">{columnLabel(c.begin, c.end)}</th>{/each}{#if shownKind !== 'bs'}<th scope="col">Total</th>{/if}</tr></thead>
         {/if}
         {#each report.sections as s (s.title)}
           <tbody>
-            <tr class="sec"><th scope="rowgroup" class="acct" colspan={multi ? report.columns.length + (kind !== 'bs' ? 2 : 1) : 2}>{s.title}</th></tr>
+            <tr class="sec"><th scope="rowgroup" class="acct" colspan={multi ? report.columns.length + (shownKind !== 'bs' ? 2 : 1) : 2}>{s.title}</th></tr>
             {#each s.report.rows as r (r.account)}
               <tr>
-                <th scope="row" class="acct" style:padding-left="{12 + (r.depth - 1) * 14}px"><a href={href('account', r.account)}>{r.account.split(':').slice(-1)[0]}</a></th>
+                <th scope="row" class="acct"><a href={href('account', r.account)} title={r.account}>{app.short(r.account)}</a></th>
                 {#if multi}
                   {#each r.amounts as a, i (i)}<td><Money value={a} zero="–" /></td>{/each}
-                  {#if kind !== 'bs'}<td class="strong"><Money value={r.total} zero="–" /></td>{/if}
+                  {#if shownKind !== 'bs'}<td class="strong"><Money value={r.total} zero="–" /></td>{/if}
                 {:else}<td><Money value={r.amounts[0] ?? []} /></td>{/if}
               </tr>
-            {/each}
+            {:else}<tr><td class="none muted" colspan={multi ? report.columns.length + 2 : 2}>Nothing in this period</td></tr>{/each}
             <tr class="subtotal">
               <th scope="row" class="acct">Total {s.title.toLowerCase()}</th>
               {#if multi}
                 {#each s.report.totals.amounts as a, i (i)}<td><Money value={a} zero="–" /></td>{/each}
-                {#if kind !== 'bs'}<td><Money value={s.report.totals.total} /></td>{/if}
+                {#if shownKind !== 'bs'}<td><Money value={s.report.totals.total} /></td>{/if}
               {:else}<td><Money value={s.report.totals.amounts[0] ?? []} /></td>{/if}
             </tr>
           </tbody>
@@ -114,35 +136,42 @@
           <tr class="net">
             <th scope="row" class="acct">{netLabel}</th>
             {#if multi}
-              {#each report.totals.amounts as a, i (i)}<td><Money value={a} color /></td>{/each}
-              {#if kind !== 'bs'}<td><Money value={report.totals.total} color /></td>{/if}
-            {:else}<td><Money value={report.totals.amounts[0] ?? []} color /></td>{/if}
+              {#each report.totals.amounts as a, i (i)}<td><Money value={a} /></td>{/each}
+              {#if shownKind !== 'bs'}<td><Money value={report.totals.total} /></td>{/if}
+            {:else}<td><Money value={report.totals.amounts[0] ?? []} /></td>{/if}
           </tr>
         </tfoot>
       </table>
     </div>
+    {#if app.closing.length}<p class="note muted">Year-end closing entries are left out, so the year shows what really came in and went out.</p>{/if}
+  </article>
+  <div class="acts no-print">
+    <button class="btn" type="button" onclick={() => window.print()}>Print or save as PDF</button>
+    <button class="btn" type="button" onclick={() => exportCsv([kind, '--flat'], { ...opts, filters: [app.bookFilter, app.closing] }, { bs: 'balance-sheet', is: 'income-statement', cf: 'cash-flow' }[kind])}>Export CSV</button>
   </div>
 {/if}
 
 <style>
-  .tabs { display: flex; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: var(--radius); margin-bottom: 12px; overflow-x: auto; }
-  .tabs button { flex: 1; min-height: 40px; border: 0; background: none; border-radius: var(--radius-s); font-weight: 600; font-size: 0.88rem; color: var(--text-2); white-space: nowrap; padding: 0 12px; }
-  .tabs button[aria-selected='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
-  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
-  .ctl { display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 600; color: var(--text-2); }
-  .ctl select { min-height: 34px; padding: 4px 8px; width: auto; font-size: 0.85rem; }
-  .stmt { overflow: hidden; }
-  .title { padding: 12px 16px 0; font-size: 0.82rem; }
+  .kinds, .controls { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; }
+  .controls { padding-bottom: 8px; }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; align-items: end; padding: 4px 0 14px; max-width: 44rem; }
+  .stmt { max-width: 100%; }
+  .stmt header { padding: 10px 0; border-bottom: 1.5px solid var(--rule); font-size: var(--fs-s); }
   .scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-  th, td { padding: 9px 12px; text-align: right; white-space: nowrap; }
-  thead th { font-size: 0.75rem; color: var(--text-3); font-weight: 650; border-bottom: 1px solid var(--border); }
-  .acct { text-align: left; position: sticky; left: 0; background: var(--surface); font-weight: 500; }
-  .acct a { color: var(--text); text-decoration: none; }
-  .acct a:hover { color: var(--accent); text-decoration: underline; }
-  .sec th { font-weight: 700; padding-top: 18px; font-size: 0.82rem; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; }
-  .subtotal th, .subtotal td { font-weight: 650; border-top: 1px solid var(--border); }
-  .net th, .net td { font-weight: 750; border-top: 2px solid var(--border-strong); background: var(--surface-2); }
-  .net .acct { background: var(--surface-2); }
-  .strong { font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px 0; text-align: right; font-weight: 400; vertical-align: top; }
+  td + td, th + td, th + th { padding-left: 18px; }
+  tbody tr:not(.sec) { border-bottom: 1px solid var(--border); }
+  thead th { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+  .acct { text-align: left; position: sticky; left: 0; background: var(--bg); overflow-wrap: anywhere; min-width: 7.5rem; }
+  .acct a { text-decoration: none; }
+  .acct a:hover { text-decoration: underline; }
+  .none { text-align: left; }
+  .sec th { font-weight: 600; padding-top: 20px; border-bottom: 1px solid var(--rule); }
+  .subtotal th, .subtotal td, .strong { font-weight: 600; }
+  tbody .subtotal { border-bottom: 0; }
+  .net th, .net td { font-weight: 600; font-size: var(--fs-l); border-top: 1px solid var(--rule); border-bottom: 3px double var(--rule); padding-block: 10px; }
+  .note { font-size: var(--fs-xs); padding-top: 10px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 18px; }
+  @media (min-width: 960px) { .stmt:not(:has(thead)) { max-width: 40rem; } }
 </style>

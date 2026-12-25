@@ -2,20 +2,22 @@
 // git via proxy, or a folder on disk), schedules syncs, validates merges with
 // hledger, and keeps one editing tab per vault.
 
-import type { FileConflict, SyncProvider, SyncResult, VaultRecord } from '$lib/contracts/storage';
-import { VaultSyncEngine, SyncScheduler, pendingCount, localTexts } from '$lib/sync';
+import { RemoteGone, type FileConflict, type SyncProvider, type SyncResult, type VaultRecord } from '$lib/contracts/storage';
+import { VaultSyncEngine, SyncScheduler, pendingCount } from '$lib/sync';
+import { FolderPermissionError, FolderProvider } from '$lib/fsa/provider';
 import { DropboxProvider } from '$lib/dropbox';
 import { GitHubRestProvider, githubSecretKey } from '$lib/git';
 import type { IsoGitWorkspace } from '$lib/git/workspace';
 import { TabCoordinator } from '$lib/pwa/tabs';
 import { dropboxAppKey } from '$lib/config';
-import { makeSnapshot, isVaultFile } from '$lib/vault';
+import { makeSnapshot } from '$lib/vault';
 import { persistStorage } from '$lib/pwa/register';
 import { app } from './app.svelte';
 import { toasts } from './toast.svelte';
 
 class SyncState {
-  status = $state<'idle' | 'syncing' | 'error' | 'offline'>('idle');
+  /** `gone`: the remote folder or branch is empty or missing. `permission`: the folder on disk needs a click to reopen. */
+  status = $state<'idle' | 'syncing' | 'error' | 'offline' | 'gone' | 'permission'>('idle');
   pending = $state(0);
   lastSync = $state<number | null>(null);
   message = $state('');
@@ -43,59 +45,87 @@ async function token(vaultId: string) {
   return (await app.getStore()?.getSecret(githubSecretKey(vaultId))) ?? null;
 }
 
-/** Re-read the vault's files from the store after a sync pulled changes. */
-async function reloadFromStore() {
-  const store = app.getStore();
-  if (!store || !app.vault) return;
-  const files = await localTexts(store, app.vault.id);
-  const changed = Object.keys({ ...files, ...app.files }).some((p) => files[p] !== app.files[p]);
-  if (changed) {
-    app.files = files;
-    await app.reload();
-  }
-}
-
 async function refreshPending() {
   const store = app.getStore();
-  if (store && app.vault && app.vault.provider !== 'demo') syncState.pending = await pendingCount(store, app.vault.id);
-  else syncState.pending = 0;
+  // A journal kept only on this device has nowhere to upload to.
+  const v = app.vault;
+  syncState.pending = store && v && v.provider !== 'demo' && v.provider !== 'local' ? await pendingCount(store, v.id) : 0;
 }
 
 function report(r: SyncResult) {
   syncState.lastSync = Date.now();
   syncState.conflicts = r.conflicts;
   syncState.invalid = r.invalid;
-  if (r.conflicts.length) toasts.show(`${r.conflicts.length} file(s) changed on both sides: resolve in Settings → Sync`, { tone: 'error' });
-  else if (r.invalid.length) toasts.show('Synced changes would break the journal; uploads paused. See Settings → Sync.', { tone: 'error' });
+  if (r.conflicts.length) toasts.show('The same entry was changed in two places. Choose which to keep in Settings → Sync.', { tone: 'error' });
+  else if (r.invalid.length) toasts.show('Changes from elsewhere leave the journal with an error, so uploads are paused. See Settings → Sync.', { tone: 'error' });
+  for (const d of r.duplicates) {
+    const title = d.text.split('\n')[0]!.replace(/\s*[;|].*$/, '');
+    toasts.show(`“${title}” was added in two places and kept once.`, {
+      ms: 12000,
+      action: { label: 'Keep both', run: () => void keepBoth(d) },
+    });
+  }
+}
+
+/** The person says an entry added on two devices really happened twice. */
+async function keepBoth({ path, text }: { path: string; text: string }) {
+  const cur = app.files[path];
+  if (cur == null) return;
+  try {
+    await app.applyPatches([{ op: 'append', file: path, text }], 'keep both entries');
+  } catch (e) {
+    toasts.show((e as Error).message, { tone: 'error' });
+  }
 }
 
 /** Run one sync for the open vault now. */
-export async function syncNow(): Promise<void> {
+export async function syncNow(): Promise<boolean> {
   const vault = app.vault;
   const store = app.getStore();
-  if (!vault || !store || !engine || !provider || !tabs) return;
-  if (!navigator.onLine) {
+  if (!vault || !store || !engine || !provider || !tabs) return false;
+  if (!navigator.onLine && vault.provider !== 'fsa') {
     syncState.status = 'offline';
-    return;
+    return false;
   }
   syncState.status = 'syncing';
   try {
     const r = await tabs.withSyncLock(vault.id, () => engine!.sync(vault, provider!));
-    if (!r) {
-      syncState.status = 'idle';
-      return; // another tab is syncing this vault
+    if (!r || app.vault?.id !== vault.id) {
+      if (app.vault?.id === vault.id) syncState.status = 'idle';
+      return false; // another tab is syncing this vault, or another journal was opened
     }
     report(r);
-    if (vault.conflicted !== app.vault?.conflicted) await app.updateVault({ conflicted: !!vault.conflicted });
-    if (r.pulled.length || r.deleted.length) await reloadFromStore();
-    syncState.status = 'idle';
-    syncState.message = '';
+    if (vault.conflicted !== app.vault.conflicted) await app.updateVault({ conflicted: !!vault.conflicted });
+    if (r.pulled.length || r.deleted.length) await app.reloadFromStore();
+    if (r.refused.length) {
+      const f = r.refused[0]!;
+      syncState.status = 'error';
+      syncState.message = `${f.path} could not be uploaded${f.message ? `: ${f.message}` : ''}. It is saved here and will be tried again.`;
+    } else {
+      syncState.status = 'idle';
+      syncState.message = '';
+    }
+    return !!(r.pulled.length || r.pushed.length || r.deleted.length);
   } catch (e) {
-    syncState.status = 'error';
+    if (app.vault?.id !== vault.id) return false;
+    syncState.status = e instanceof RemoteGone ? 'gone' : e instanceof FolderPermissionError ? 'permission' : 'error';
     syncState.message = (e as Error).message;
+    return false;
   } finally {
     await refreshPending();
   }
+}
+
+/** The remote is empty or missing and the person wants this device's files there again. */
+export async function uploadAgain() {
+  if (!engine || !app.vault) return;
+  await engine.reupload(app.vault.id);
+  await syncNow();
+}
+
+/** Ask the browser for the folder again (needs a click). */
+export async function allowFolder() {
+  if (provider instanceof FolderProvider && (await provider.ask())) await syncNow();
 }
 
 function stopProvider() {
@@ -116,27 +146,25 @@ async function attach(vault: VaultRecord) {
   const store = app.getStore();
   if (!store) return;
   await refreshPending();
-  if (vault.provider === 'fsa') {
-    await rescanFolder(vault);
-    return;
-  }
   try {
-    if (vault.provider === 'dropbox') {
+    if (vault.provider === 'fsa') {
+      const dir = await store.getSetting<FileSystemDirectoryHandle>(`fsa:${vault.id}`);
+      if (!dir) throw new Error('This browser no longer remembers the folder. Open it again from Settings.');
+      provider = new FolderProvider(dir);
+    } else if (vault.provider === 'dropbox') {
       provider = DropboxProvider.forVault(vault, store, { appKey: dropboxAppKey() ?? '' });
     } else if (vault.provider === 'github' && vault.remote?.kind === 'github' && vault.remote.transport === 'rest') {
       provider = GitHubRestProvider.fromRemote(vault.remote, () => token(vault.id));
     } else if (vault.provider === 'github') {
       const { openGitWorkspace } = await import('$lib/git/browser');
       gitWs = openGitWorkspace(vault, () => token(vault.id), { validate: (files) => validate(files, vault) });
-      await refreshGit();
+      await refreshGit(true);
       return;
     } else return;
     engine = new VaultSyncEngine({ store, validate });
     scheduler = new SyncScheduler({
-      run: async () => {
-        await syncNow();
-        return true;
-      },
+      run: syncNow,
+      ...(vault.provider === 'fsa' ? { debounceMs: 0, isOnline: () => true } : {}),
       onError: (e) => {
         syncState.status = 'error';
         syncState.message = (e as Error).message;
@@ -151,13 +179,17 @@ async function attach(vault: VaultRecord) {
 
 // ------------------------------------------------------------------ git mode
 
-export async function refreshGit() {
+/** Update the git status; with `fetch`, first ask the remote what is new. */
+export async function refreshGit(fetch = false) {
   if (!gitWs) return;
+  const ws = gitWs;
   try {
-    const [changed, ab] = await Promise.all([gitWs.status(), gitWs.aheadBehind()]);
-    syncState.git = { changed, ...ab };
+    if (fetch && navigator.onLine) await ws.fetch();
+    const [changed, ab] = await Promise.all([ws.status(), ws.aheadBehind()]);
+    if (ws === gitWs) syncState.git = { changed, ...ab };
+    if (fetch) syncState.message = '';
   } catch (e) {
-    syncState.message = (e as Error).message;
+    if (ws === gitWs) syncState.message = (e as Error).message;
   }
 }
 export function gitWorkspace(): IsoGitWorkspace | null {
@@ -168,17 +200,28 @@ export async function gitCommit(message: string) {
   await gitWs.commit(syncState.git.changed.map((c) => c.path), message);
   await refreshGit();
 }
-export async function gitPull() {
+/** Conflicts settled so far; the merge completes once every file has one. */
+let settled = new Map<string, string>();
+
+export async function gitPull(resolutions?: Map<string, string>) {
   if (!gitWs) return;
+  const ws = gitWs;
   syncState.status = 'syncing';
   try {
-    const r = await gitWs.pull();
+    await ws.fetch();
+    // Merging rewrites the working tree: hold saves for that moment, not for the download.
+    const { r, before, after } = await app.exclusive(async () => {
+      const before = await ws.readFiles();
+      const r = await ws.pull(resolutions, undefined, { fetched: true });
+      return { r, before, after: r.updated.length ? await ws.readFiles() : before };
+    });
+    if (!resolutions || !r.conflicts.length) settled = new Map();
     syncState.conflicts = r.conflicts;
-    if (r.updated.length) {
-      const files = await gitWs.readFiles();
-      await app.commitFiles(files, 'pull', { allowUndo: false, skipValidation: true });
-    }
+    syncState.invalid = r.invalid;
+    if (r.updated.length) await app.commitFiles(after, 'pull', { allowUndo: false, skipValidation: true, base: before });
     syncState.status = 'idle';
+    syncState.message = '';
+    if (r.conflicts.length) toasts.show('The same entry was changed in two places. Choose which to keep below.', { tone: 'error' });
   } catch (e) {
     syncState.status = 'error';
     syncState.message = (e as Error).message;
@@ -195,78 +238,6 @@ export async function gitPush() {
   await refreshGit();
 }
 
-// ------------------------------------------------------------------ folder on disk
-
-async function writeFolder(vault: VaultRecord, paths: string[]) {
-  const store = app.getStore();
-  const dir = (await store?.getSetting<FileSystemDirectoryHandle>(`fsa:${vault.id}`)) ?? null;
-  if (!dir) return;
-  const h = dir as unknown as { queryPermission(o: object): Promise<string>; requestPermission(o: object): Promise<string> };
-  if ((await h.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') {
-    toasts.show('Saved in the browser, but the folder is not writable: allow access to save to disk.', { tone: 'error' });
-    return;
-  }
-  for (const path of paths) {
-    const parts = path.split('/');
-    let d: FileSystemDirectoryHandle = dir;
-    for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p, { create: true });
-    const text = app.files[path];
-    if (text == null) await d.removeEntry(parts[parts.length - 1]!).catch(() => {});
-    else {
-      const w = await (await d.getFileHandle(parts[parts.length - 1]!, { create: true })).createWritable();
-      await w.write(text);
-      await w.close();
-    }
-  }
-  // Written: the folder now matches, so these are no longer pending.
-  if (store) {
-    const done = (await store.listFiles(vault.id)).filter((f) => paths.includes(f.path));
-    await store.putFiles(done.filter((f) => !f.deleted).map((f) => ({ ...f, base: f.text, dirty: false })));
-    for (const f of done.filter((f) => f.deleted)) await store.deleteFile(vault.id, f.path);
-  }
-}
-
-/**
- * Re-read a folder vault from disk (on open and when the app returns to the
- * foreground), so edits made outside the app are picked up. Files with local
- * changes not yet written are left alone. Never prompts for permission.
- */
-async function rescanFolder(vault: VaultRecord) {
-  const store = app.getStore();
-  const dir = (await store?.getSetting<FileSystemDirectoryHandle>(`fsa:${vault.id}`)) ?? null;
-  if (!store || !dir) return;
-  const h = dir as unknown as { queryPermission(o: object): Promise<string> };
-  if ((await h.queryPermission({ mode: 'read' }).catch(() => 'denied')) !== 'granted') return;
-  const disk = new Map<string, string>();
-  async function walk(d: FileSystemDirectoryHandle, prefix: string) {
-    for await (const [name, entry] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-      if (name.startsWith('.')) continue;
-      const path = prefix + name;
-      if (entry.kind === 'directory') await walk(entry as FileSystemDirectoryHandle, path + '/');
-      else if (isVaultFile(path)) disk.set(path, await (await (entry as FileSystemFileHandle).getFile()).text());
-    }
-  }
-  try {
-    await walk(dir, '');
-  } catch {
-    return;
-  }
-  const stored = new Map((await store.listFiles(vault.id)).map((f) => [f.path, f]));
-  const updates = [];
-  for (const [path, text] of disk) {
-    const f = stored.get(path);
-    if (f?.dirty) continue;
-    if (!f || f.text !== text) updates.push({ vaultId: vault.id, path, text, base: text, baseRev: null, dirty: false, modifiedAt: Date.now() });
-  }
-  const removed = [...stored.values()].filter((f) => !disk.has(f.path) && !f.dirty);
-  if (updates.length) await store.putFiles(updates);
-  for (const f of removed) await store.deleteFile(vault.id, f.path);
-  if (updates.length || removed.length) {
-    await reloadFromStore();
-    toasts.show(`Picked up ${updates.length + removed.length} change(s) from the folder`, { tone: 'info' });
-  }
-}
-
 // ------------------------------------------------------------------ start
 
 export function startSync() {
@@ -281,19 +252,18 @@ export function startSync() {
 
   tabs = new TabCoordinator({
     onRole: (role) => (app.readOnly = role === 'follower'),
-    onChanged: () => void reloadFromStore(),
+    onChanged: () => void app.reloadFromStore(),
   });
   window.addEventListener('pl:edit-here', () => tabs?.editHere());
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && app.vault?.provider === 'fsa' && !app.readOnly) void rescanFolder(app.vault);
-  });
 
-  app.onSaved = (vault, paths) => {
+  app.onSaved = async (_vault, paths) => {
     void persistStorage();
     tabs?.changed(paths);
-    if (vault.provider === 'fsa') void writeFolder(vault, paths);
-    else if (gitWs) void gitWs.writeFiles(paths.map((p) => ({ path: p, text: app.files[p] ?? null }))).then(refreshGit);
-    else scheduler?.saved();
+    if (gitWs) {
+      // Awaited: the next save or pull must find the working tree up to date.
+      await gitWs.writeFiles(paths.map((p) => ({ path: p, text: app.files[p] ?? null })));
+      void refreshGit();
+    } else scheduler?.saved();
     void refreshPending();
   };
 
@@ -315,11 +285,24 @@ export function startSync() {
   });
 }
 
-/** Record a hand-resolved conflict and sync again. */
+/** hledger's opinion of a settled conflict, before it is stored. */
+export function checkResolution(conflict: FileConflict, text: string) {
+  return validate({ ...app.files, [conflict.path]: text }, app.vault!);
+}
+
+/** Record a settled conflict and carry on syncing (git: complete the merge). */
 export async function resolveConflict(conflict: FileConflict, text: string) {
-  if (!engine || !app.vault) return;
+  if (!app.vault) return;
+  if (gitWs) {
+    settled.set(conflict.path, text);
+    syncState.conflicts = syncState.conflicts.filter((c) => c.path !== conflict.path);
+    if (!syncState.conflicts.length) await gitPull(settled);
+    return;
+  }
+  if (!engine) return;
   await engine.resolve(app.vault.id, conflict, text);
+  app.vault = { ...app.vault, conflicted: true };
   syncState.conflicts = syncState.conflicts.filter((c) => c.path !== conflict.path);
-  await reloadFromStore();
+  await app.reloadFromStore();
   await syncNow();
 }

@@ -4,6 +4,7 @@
   import { router, href } from './state/router.svelte';
   import { editor } from './state/editor.svelte';
   import { settings } from './state/settings.svelte';
+  import { ui } from './state/ui.svelte';
   import Icon from './components/Icon.svelte';
   import Toasts from './components/Toasts.svelte';
   import ErrorPanel from './components/ErrorPanel.svelte';
@@ -26,13 +27,13 @@
   import CheckView from './views/CheckView.svelte';
   import FilesView from './views/FilesView.svelte';
   import { startPwa } from '$lib/pwa/register';
-  import { startSync } from './state/sync.svelte';
+  import { startSync, syncState, allowFolder } from './state/sync.svelte';
 
   const NAV = [
     { view: 'transactions', label: 'Transactions', icon: 'list' },
     { view: 'accounts', label: 'Accounts', icon: 'wallet' },
-    { view: 'reports', label: 'Reports', icon: 'chart' },
-    { view: 'budget', label: 'Budget', icon: 'target' },
+    { view: 'budget', label: 'Budget', icon: 'bars' },
+    { view: 'reports', label: 'Reports', icon: 'trend' },
   ] as const;
   const SECONDARY = [
     { view: 'statements', label: 'Statements', icon: 'scale' },
@@ -46,11 +47,35 @@
     { view: 'settings', label: 'Settings', icon: 'settings' },
   ] as const;
 
+  const REPORTS: Record<string, string> = { table: 'Table', account: 'One account', investments: 'Investments', forecast: 'Forecast', prices: 'Prices', stats: 'Statistics' };
+
   const view = $derived(router.route.view);
+  /** A page inside a section: it gets a way back. */
+  const inner = $derived(view === 'account' || view === 'statements' || (view === 'reports' && !!REPORTS[router.route.param]));
   const moreActive = $derived(['more', ...SECONDARY.map((s) => s.view)].includes(view as never));
   const title = $derived(
-    [...NAV, ...SECONDARY, { view: 'more', label: 'More' }, { view: 'account', label: 'Register' }].find((n) => n.view === view)?.label ?? 'PocketLedger',
+    view === 'account'
+      ? app.short(router.route.param)
+      : view === 'reports' && REPORTS[router.route.param]
+      ? REPORTS[router.route.param]!
+      : ([...NAV, ...SECONDARY, { view: 'more', label: 'More' }].find((n) => n.view === view)?.label ?? 'PocketLedger'),
   );
+  /** Something in Sync needs a look (the banners say what; this marks the way there). */
+  const attention = $derived(syncState.status === 'error');
+
+  function search() {
+    router.go('transactions');
+    ui.searchOpen = true;
+    setTimeout(() => document.getElementById('txn-search')?.focus(), 30);
+  }
+  // A new page starts at its top, with its name announced.
+  let first = true;
+  $effect(() => {
+    document.title = `${title} · PocketLedger`;
+    void [view, router.route.param];
+    if (!first) window.scrollTo(0, 0);
+    first = false;
+  });
 
   onMount(() => {
     void app.start().then(() => document.getElementById('pl-loader')?.remove());
@@ -74,8 +99,7 @@
         editor.openNew();
       } else if (e.key === '/') {
         e.preventDefault();
-        router.go('transactions');
-        setTimeout(() => document.getElementById('txn-search')?.focus(), 30);
+        search();
       } else if ((e.metaKey || e.ctrlKey) && e.key === 'z' && app.undoStack.length) {
         e.preventDefault();
         void app.undo();
@@ -86,50 +110,52 @@
   });
 </script>
 
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main" onclick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
 <div class="shell">
   <aside class="sidebar" aria-label="Main navigation">
     <div class="brand">
-      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)" /><path d="M9 10h14M9 16h14M9 22h8" stroke="var(--accent-text)" stroke-width="2.6" stroke-linecap="round" /></svg>
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="3" fill="var(--accent)" /><path d="M8 9h16M8 15h16" stroke="var(--accent-text)" stroke-width="2.4" /><path d="M8 21.5h16M8 25h16" stroke="var(--hi)" stroke-width="1.8" /></svg>
       <span>PocketLedger</span>
     </div>
     <VaultSwitcher />
     <button class="btn primary add" type="button" onclick={() => editor.openNew()} disabled={!app.ready || app.readOnly}>
       <Icon name="plus" /> New transaction
     </button>
-    <nav>
+    <nav aria-label="Pages">
       {#each NAV as n (n.view)}
-        <a href={href(n.view)} aria-current={view === n.view || (n.view === 'accounts' && view === 'account') ? 'page' : undefined}><Icon name={n.icon} />{n.label}</a>
+        <a href={href(n.view)} aria-current={view === n.view || (n.view === 'accounts' && view === 'account') ? 'page' : undefined}><span>{n.label}</span></a>
       {/each}
       <div class="sep" role="separator"></div>
       {#each SECONDARY as n (n.view)}
-        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><Icon name={n.icon} />{n.label}</a>
+        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><span>{n.label}</span></a>
       {/each}
     </nav>
     <div class="engine-foot">
-      {#if app.engineStatus === 'starting'}<span class="dot busy"></span> Starting hledger…
-      {:else if app.engineStatus === 'error'}<span class="dot err"></span> Engine failed
-      {:else}<span class="dot ok"></span> hledger {__ENGINE__.hledger} · WASM{/if}
+      {#if app.engineStatus === 'starting'}Starting hledger…
+      {:else if app.engineStatus === 'error'}hledger could not start
+      {:else}hledger {__ENGINE__.hledger}, running in this browser{/if}
     </div>
   </aside>
 
   <div class="main-col">
     <header class="topbar">
-      <h1>{title}</h1>
+      {#if inner}<button class="icon-btn back" type="button" onclick={() => router.back(view === 'account' ? 'accounts' : 'reports')} aria-label="Back"><Icon name="chevron-left" size={24} /></button>{/if}
+      <h1 title={view === 'account' ? router.route.param : undefined}>{title}</h1>
       <div class="top-actions">
         {#if app.loading}<span class="updating" role="status">Updating…</span>{/if}
-        <button class="icon-btn" type="button" aria-pressed={settings.v.hideAmounts} onclick={() => settings.set('hideAmounts', !settings.v.hideAmounts)} aria-label={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'} title={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'}><Icon name={settings.v.hideAmounts ? 'eye-off' : 'eye'} /></button>
         {#if app.undoStack.length}
-          <button class="icon-btn" type="button" onclick={() => app.undo()} aria-label="Undo {app.undoStack[app.undoStack.length - 1]?.label}" title="Undo"><Icon name="undo" /></button>
+          <button class="icon-btn wide-only" type="button" onclick={() => app.undo()} aria-label="Undo {app.undoStack[app.undoStack.length - 1]?.label}" title="Undo"><Icon name="undo" /></button>
         {/if}
-        <div class="mobile-only"><VaultSwitcher compact /></div>
+        <button class="icon-btn" type="button" onclick={search} aria-label="Search transactions" title="Search (/)"><Icon name="search" /></button>
+        <button class="icon-btn" type="button" aria-pressed={settings.v.hideAmounts} onclick={() => settings.set('hideAmounts', !settings.v.hideAmounts)} aria-label={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'} title={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'}><Icon name={settings.v.hideAmounts ? 'eye-off' : 'eye'} /></button>
+        <a class="icon-btn mobile-only" href={href('more')} aria-current={moreActive ? 'page' : undefined} aria-label={attention ? 'More (sync needs attention)' : 'More'}><Icon name="more" />{#if attention}<span class="flag"></span>{/if}</a>
       </div>
     </header>
 
     {#if app.isDemo && !['settings'].includes(view)}
       <div class="banner demo" role="status">
-        <Icon name="info" size={18} /> You're exploring demo data; changes aren't kept.
-        <a class="btn small" href="{href('settings')}?add=1">Open or create your journal</a>
+        <span>Demo data. Changes aren't kept.</span>
+        <a href="{href('settings')}?add=1">Open or create your journal</a>
       </div>
     {/if}
     {#if app.readOnly}
@@ -138,10 +164,22 @@
         <button class="btn small" type="button" onclick={() => window.dispatchEvent(new CustomEvent('pl:edit-here'))}>Edit here</button>
       </div>
     {/if}
-    {#if app.vault?.conflicted}
+    {#if syncState.status === 'permission'}
+      <div class="banner warn" role="status">
+        <Icon name="folder" /> The browser needs your permission to read and save this folder again.
+        <button class="btn small" type="button" onclick={() => allowFolder()}>Allow access</button>
+      </div>
+    {:else if syncState.status === 'gone'}
       <div class="banner err" role="alert">
-        <Icon name="alert" /> Sync produced a journal hledger can't read. Your local copy is unchanged; resolve it in
-        <a href={href('settings')}>Settings → Sync</a>.
+        <Icon name="alert" /> The synced folder or branch is empty or missing. Your files are safe on this device. <a href={href('settings')}>What to do</a>
+      </div>
+    {:else if syncState.conflicts.length}
+      <div class="banner err" role="alert">
+        <Icon name="alert" /> The same entry was changed in two places. <a href={href('settings')}>Choose which to keep</a>
+      </div>
+    {:else if app.vault?.conflicted}
+      <div class="banner err" role="alert">
+        <Icon name="alert" /> Uploads are paused until an error in the journal is fixed. <a href={href('settings')}>See the error</a>
       </div>
     {/if}
 
@@ -160,8 +198,8 @@
         {#if view === 'transactions'}<TransactionsView />
         {:else if view === 'accounts'}<AccountsView />
         {:else if view === 'account'}<RegisterView account={router.route.param} />
-        {:else if view === 'reports'}<ReportsView />
-        {:else if view === 'recurring'}<ReportsView tab="forecast" />
+        {:else if view === 'reports'}<ReportsView page={router.route.param || 'overview'} />
+        {:else if view === 'recurring'}<ReportsView page="forecast" rulesFirst />
         {:else if view === 'statements'}<StatementsView />
         {:else if view === 'budget'}<BudgetView />
         {:else if view === 'import'}<ImportView />
@@ -177,17 +215,13 @@
     </main>
   </div>
 
-  {#if !['settings', 'console', 'files', 'more', 'check'].includes(view)}
-    <button class="fab" type="button" onclick={() => editor.openNew()} disabled={!app.ready || app.readOnly} aria-label="New transaction">
-      <Icon name="plus" size={26} />
-    </button>
-  {/if}
-
   <nav class="tabbar" aria-label="Main navigation">
-    {#each NAV as n (n.view)}
-      <a href={href(n.view)} aria-current={view === n.view || (n.view === 'accounts' && view === 'account') ? 'page' : undefined}><Icon name={n.icon} /><span>{n.label}</span></a>
+    {#each NAV as n, i (n.view)}
+      {#if i === 2}
+        <button class="plus" type="button" onclick={() => editor.openNew()} disabled={!app.ready || app.readOnly} aria-label="New transaction"><Icon name="plus" size={26} /></button>
+      {/if}
+      <a href={href(n.view)} aria-current={view === n.view || (n.view === 'accounts' && view === 'account') ? 'page' : undefined}><Icon name={n.icon} size={22} stroke={1.7} /><span>{n.label}</span></a>
     {/each}
-    <a href={href('more')} aria-current={moreActive ? 'page' : undefined}><Icon name="more" /><span>More</span></a>
   </nav>
 </div>
 
@@ -196,70 +230,69 @@
 <Toasts />
 
 <style>
-  .skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--surface); padding: 8px 12px; border-radius: 8px; }
+  .skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--bg); border: 1.5px solid var(--rule); padding: 8px 12px; }
   .skip:focus { left: 8px; }
   .shell { min-height: 100dvh; display: flex; }
   .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .topbar {
-    position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between;
-    padding: calc(8px + var(--safe-t)) 12px 8px 16px; min-height: 56px;
-    background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: saturate(1.4) blur(12px);
-    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 4px;
+    padding: calc(6px + var(--safe-t)) 8px 4px var(--gutter); min-height: 54px; background: var(--bg);
   }
-  .topbar h1 { font-size: 1.15rem; font-weight: 700; }
-  .top-actions { display: flex; align-items: center; gap: 4px; }
-  .updating { font-size: 0.78rem; color: var(--text-3); margin-right: 6px; }
-  main { flex: 1; padding: 12px 12px calc(var(--nav-h) + 88px + var(--safe-b)); width: 100%; max-width: 1180px; margin: 0 auto; outline: none; }
-  .banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 12px 0; padding: 10px 14px; border-radius: var(--radius); font-size: 0.9rem; }
-  .banner.warn { background: var(--warn-soft); color: var(--warn); }
-  .banner.demo { background: var(--accent-soft); color: var(--text); }
-  .banner.demo .btn { margin-left: auto; }
-  .recover { font-size: 0.9rem; color: var(--text-2); }
+  .topbar h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .back { margin-left: -12px; }
+  .top-actions { display: flex; align-items: center; }
+  .top-actions a { position: relative; text-decoration: none; }
+  .flag { position: absolute; top: 9px; right: 7px; width: 9px; height: 9px; background: var(--hi); border: 1px solid var(--hi-text); }
+  .updating { font-size: var(--fs-xs); color: var(--text-3); margin-right: 6px; }
+  main { flex: 1; padding: 6px var(--gutter) calc(var(--nav-h) + 32px + var(--safe-b)); width: 100%; max-width: 1080px; outline: none; }
+  .banner { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 8px var(--gutter); font-size: var(--fs-s); }
+  .banner.demo { background: var(--surface-2); color: var(--text-2); }
+  .banner.demo a { font-weight: 600; color: var(--text); }
+  .banner.warn { background: var(--hi); color: var(--hi-text); }
   .banner.err { background: var(--neg-soft); color: var(--neg); }
+  .recover { font-size: var(--fs-s); color: var(--text-2); }
 
-  .sidebar { display: none; }
+  .sidebar, .wide-only { display: none; }
   .tabbar {
-    position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
-    height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b);
-    background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(1.4) blur(14px);
-    border-top: 1px solid var(--border);
+    position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center;
+    height: calc(var(--nav-h) + var(--safe-b)); padding: 0 2px var(--safe-b); background: var(--bg); border-top: 1.5px solid var(--rule);
   }
   .tabbar a {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    color: var(--text-3); text-decoration: none; font-size: 0.7rem; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 100%; min-width: 0;
+    color: var(--text-3); text-decoration: none; font-size: 0.75rem;
   }
-  .tabbar a[aria-current='page'] { color: var(--accent); }
-  .fab {
-    position: fixed; z-index: 21; right: 18px; bottom: calc(var(--nav-h) + 18px + var(--safe-b));
-    width: 58px; height: 58px; border-radius: 18px; border: 0; background: var(--accent); color: var(--accent-text);
-    display: grid; place-items: center; box-shadow: var(--shadow-2); transition: transform 120ms var(--ease);
+  .tabbar span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+  .tabbar a[aria-current='page'] { color: var(--text); font-weight: 600; }
+  a[aria-current='page'] > span { background: linear-gradient(var(--hi), var(--hi)) 0 100% / 100% 0.5em no-repeat; }
+  :global(:root[data-theme='dark']) a[aria-current='page'] > span { background-size: 100% 2px; }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme='light'])) a[aria-current='page'] > span { background-size: 100% 2px; }
   }
-  .fab:active { transform: scale(0.94); }
-  .fab:disabled { opacity: 0.5; }
+  .plus { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
+  .plus:disabled { opacity: 0.45; }
+
+  @media (max-width: 359px) {
+    .tabbar a { font-size: 0.6875rem; letter-spacing: -0.02em; }
+    .topbar h1 { font-size: var(--fs-l); }
+  }
 
   @media (min-width: 960px) {
-    .tabbar, .fab, .mobile-only { display: none; }
-    main { padding: 20px 28px 48px; }
-    .topbar { padding: 12px 28px; }
+    .tabbar, .mobile-only { display: none; }
+    .wide-only { display: inline-grid; }
+    main { padding: 8px 32px 48px; }
+    .topbar { padding: 14px 28px 4px 32px; }
+    .banner { padding-inline: 32px; }
     .sidebar {
-      display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; height: 100dvh; width: 252px; flex: none;
-      padding: 16px 12px; border-right: 1px solid var(--border); background: var(--surface);
+      display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; height: 100dvh; width: 236px; flex: none;
+      padding: 18px 16px; border-right: 1.5px solid var(--rule);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 1.05rem; padding: 4px 8px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: var(--fs-l); padding: 0 4px; }
     .add { width: 100%; }
-    nav { display: grid; gap: 2px; overflow: auto; }
-    nav a {
-      display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: var(--radius-s);
-      color: var(--text-2); text-decoration: none; font-weight: 560; font-size: 0.93rem;
-    }
-    nav a:hover { background: var(--surface-2); color: var(--text); }
-    nav a[aria-current='page'] { background: var(--accent-soft); color: var(--accent-strong); }
-    .sep { height: 1px; background: var(--border); margin: 8px 6px; }
-    .engine-foot { margin-top: auto; font-size: 0.78rem; color: var(--text-3); display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
-    .dot.ok { background: var(--pos); }
-    .dot.err { background: var(--neg); }
-    .dot.busy { background: var(--warn); animation: pulse 1s infinite alternate; }
+    .sidebar nav { display: grid; overflow: auto; }
+    .sidebar nav a { display: flex; padding: 7px 4px; color: var(--text-2); text-decoration: none; font-size: var(--fs); }
+    .sidebar nav a:hover { color: var(--text); text-decoration: underline; }
+    .sidebar nav a[aria-current='page'] { font-weight: 600; color: var(--text); }
+    .sep { height: 1px; background: var(--border); margin: 8px 4px; }
+    .engine-foot { margin-top: auto; font-size: var(--fs-xs); color: var(--text-3); padding: 0 4px; }
   }
-  @keyframes pulse { to { opacity: 0.35; } }
 </style>

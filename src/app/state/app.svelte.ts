@@ -1,9 +1,12 @@
 // Central app state: the engine, the open vault, its files, and the save pipeline.
 //
-// Save pipeline (BUILD_PLAN §6.2): plan → apply to a copy → engine.load(copy)
-// → if ok, persist + schedule sync; else surface hledger's errors and keep the draft.
+// Save pipeline: a save is the difference between the files the person was
+// looking at and the files they want. One at a time, it is replayed onto the
+// newest stored files (a sync or another tab may have moved them on), checked
+// by hledger, and written only if nothing changed meanwhile; otherwise it is
+// replayed again. hledger's errors go back to the form, which keeps its draft.
 
-import type { AccountInfo, CommodityInfo, EngineError, JournalStats, Txn, VaultSnapshot } from '$lib/contracts/engine';
+import type { AccountInfo, CommodityInfo, Engine, EngineError, JournalStats, Txn, VaultSnapshot } from '$lib/contracts/engine';
 import type { Patch, TxnDraft } from '$lib/contracts/writer';
 import type { VaultRecord, VaultStore } from '$lib/contracts/storage';
 import { createEngineClient, EngineCallError, type EngineClient } from '$lib/engine/client';
@@ -12,21 +15,38 @@ import { demoFiles } from '$lib/vault/demo';
 import { windowStart, WINDOW_TXNS } from '$lib/vault/window';
 import { writer } from '$lib/journal/writer';
 import { vaultStore } from '$lib/store';
-import { saveLocal } from '$lib/sync';
+import { localTexts, rebase, saveIfUnchanged, type RebaseConflict } from '$lib/sync';
+import { bookFilter, closingFilter, scoped, type Book } from '../lib/books';
+import { shortNames } from '../lib/names';
 import { settings } from './settings.svelte';
 import { toasts } from './toast.svelte';
 
 export class SaveError extends Error {
-  constructor(readonly errors: EngineError[]) {
+  constructor(
+    readonly errors: EngineError[],
+    /** The same text was changed elsewhere since this edit began. */
+    readonly conflicts: RebaseConflict[] = [],
+    /** The newest files, when there were conflicts. */
+    readonly latest: Record<string, string> = {},
+  ) {
     super(errors[0]?.message ?? 'Save failed');
     this.name = 'SaveError';
   }
 }
 
+/** A change that can be taken back: only the files it touched, before and after it. */
 interface UndoEntry {
   label: string;
-  /** File contents before the change (null = file did not exist). */
-  before: Record<string, string | null>;
+  before: Record<string, string>;
+  after: Record<string, string>;
+}
+
+export interface CommitOptions {
+  allowUndo?: boolean;
+  /** Save even if hledger can't read the result (only for text already in that state). */
+  skipValidation?: boolean;
+  /** The files `next` was made from, when that wasn't just now (long edits, uploads). */
+  base?: Record<string, string>;
 }
 
 const DEMO_ID = 'demo';
@@ -38,9 +58,15 @@ function forecastWindow(today = new Date()) {
 }
 const LAST_VAULT = 'pl:lastVault';
 
+const changedKeys = (a: Record<string, string>, b: Record<string, string>) => Object.keys({ ...a, ...b }).filter((p) => a[p] !== b[p]);
+/** The same problem as before, give or take the line it sits on. */
+const same = (a: EngineError[], b: EngineError[]) => {
+  const key = (e: EngineError) => `${e.file ?? ''} ${e.message.replace(/\d+(-\d+)?(:\d+)?:/g, ':').replace(/^\s*\d+ \|/gm, '|')}`;
+  return b.length > 0 && a.every((e) => b.some((o) => key(o) === key(e)));
+};
 
 export class AppState {
-  engine: EngineClient | null = null;
+  engine = $state.raw<EngineClient | null>(null);
   engineStatus = $state<'starting' | 'ready' | 'error'>('starting');
   engineError = $state('');
   engineMs = $state(0);
@@ -69,15 +95,46 @@ export class AppState {
   /** Another tab holds the edit lock. */
   readOnly = $state(false);
   /** Called after a successful local save (wired to the sync scheduler). */
-  onSaved: ((vault: VaultRecord, paths: string[]) => void) | null = null;
+  onSaved: ((vault: VaultRecord, paths: string[]) => void | Promise<void>) | null = null;
 
   private store: VaultStore | null = null;
+
+  /** Which books are on screen (business, personal or everything). */
+  book = $state<Book>('');
+  setBook(book: Book) {
+    this.book = book;
+    try {
+      if (this.vault) localStorage.setItem(`pl:book:${this.vault.id}`, book);
+    } catch {
+      /* ignore */
+    }
+  }
+  bookFilter = $derived.by(() => bookFilter(this.vault?.books, this.book));
+  /** Year-end closing entries, left out of statements and budgets (see closingFilter). */
+  closing = $state.raw<string[]>([]);
+  /** What lists and reports ask: hledger, limited to the chosen books. A new one after every change to the journal. */
+  view: Engine | null = $derived.by(() => (this.revision && this.engine ? scoped(this.engine, this.bookFilter, this.closing) : null));
+  get bookName(): string {
+    const b = this.vault?.books;
+    return !b || !this.book ? '' : this.book === 'named' ? b.name : b.other;
+  }
+
+  private names = $derived.by(() => shortNames(this.accounts.filter((a) => a.used || a.declared).map((a) => a.name)));
+  /** An account's plain name ("groceries"), or its full name when the person prefers that. */
+  short(account: string): string {
+    return settings.v.fullNames ? account : (this.names.get(account) ?? account.split(':').pop()!);
+  }
 
   get snapshot(): VaultSnapshot | null {
     return this.vault ? makeSnapshot(this.files, this.vault.rootFile) : null;
   }
   get isDemo() {
     return this.vault?.provider === 'demo';
+  }
+  /** Changes upload on their own (Dropbox, GitHub direct, a folder), so they must be checked first. */
+  get syncsItself() {
+    const v = this.vault;
+    return !!v && (v.provider === 'dropbox' || v.provider === 'fsa' || (v.remote?.kind === 'github' && v.remote.transport === 'rest'));
   }
   get ready() {
     return this.engineStatus === 'ready' && !!this.revision;
@@ -141,6 +198,7 @@ export class AppState {
       rootFile: 'main.journal',
       createdAt: Date.now(),
       lastOpenedAt: Date.now(),
+      books: { name: 'Freelance', other: 'Personal', words: ['freelance'] },
     };
     await this.setVault(rec, files);
   }
@@ -159,7 +217,7 @@ export class AppState {
   }
 
   /** Create a vault from files (import, new journal, or a provider's first download). */
-  async createVault(init: Omit<VaultRecord, 'id' | 'createdAt' | 'lastOpenedAt' | 'rootFile'> & { rootFile?: string }, files: Record<string, string>, synced = false) {
+  async createVault(init: Omit<VaultRecord, 'id' | 'createdAt' | 'lastOpenedAt' | 'rootFile'> & { rootFile?: string }, files: Record<string, string>, opts: { synced?: boolean; prepare?: (rec: VaultRecord) => Promise<void> } = {}) {
     if (!this.store) throw new Error('This browser does not allow local storage, so only the demo is available.');
     const rootFile = init.rootFile ?? guessRootFile(Object.keys(files));
     if (!rootFile) throw new Error('No journal file found (.journal, .hledger, .ledger or .j).');
@@ -170,12 +228,13 @@ export class AppState {
         vaultId: rec.id,
         path,
         text,
-        base: synced ? text : null,
+        base: opts.synced ? text : null,
         baseRev: null,
-        dirty: !synced,
+        dirty: !opts.synced,
         modifiedAt: Date.now(),
       })),
     );
+    await opts.prepare?.(rec);
     await this.refreshVaults();
     await this.setVault(rec, files);
     return rec;
@@ -183,7 +242,10 @@ export class AppState {
 
   async deleteVault(id: string) {
     if (!this.store) return;
+    const rec = await this.store.getVault(id);
     await this.store.deleteVault(id);
+    // A git vault also has a clone in its own database.
+    if (rec?.remote?.kind === 'github' && rec.remote.transport === 'git') await import('$lib/git/browser').then((g) => g.destroyGitWorkspace(id)).catch(() => {});
     await this.refreshVaults();
     if (this.vault?.id === id) {
       const next = this.vaults[0];
@@ -200,33 +262,70 @@ export class AppState {
     await this.refreshVaults();
   }
 
-  private async setVault(rec: VaultRecord, files: Record<string, string>) {
-    this.vault = rec;
-    this.files = files;
-    this.undoStack = [];
-    this.revision = '';
-    this.txns = [];
-    try {
-      localStorage.setItem(LAST_VAULT, rec.id);
-    } catch {
-      /* ignore */
-    }
-    await this.reload();
+  private setVault(rec: VaultRecord, files: Record<string, string>) {
+    return this.exclusive(async () => {
+      this.vault = rec;
+      this.files = files;
+      this.undoStack = [];
+      this.revision = '';
+      this.txns = [];
+      this.book = '';
+      try {
+        localStorage.setItem(LAST_VAULT, rec.id);
+        if (rec.books) this.book = (localStorage.getItem(`pl:book:${rec.id}`) as Book | null) ?? '';
+      } catch {
+        /* ignore */
+      }
+      await this.show(files);
+    });
+  }
+
+  #queue: Promise<unknown> = Promise.resolve();
+  /** Saves, reloads and vault switches run one at a time. Don't nest. */
+  exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.#queue.then(run, run);
+    this.#queue = next.catch(() => undefined);
+    return next;
   }
 
   /** Re-parse the current files with hledger and refresh shared data. */
-  async reload() {
-    const snap = this.snapshot;
-    if (!snap || !this.engine) return;
+  reload() {
+    return this.exclusive(() => this.show(this.files));
+  }
+
+  /** Pick up what a sync or another tab stored. */
+  reloadFromStore() {
+    return this.exclusive(async () => {
+      const files = await this.newest();
+      const changed = Object.keys({ ...files, ...this.files }).some((p) => files[p] !== this.files[p]);
+      if (changed) await this.show(files);
+    });
+  }
+
+  /** The files as stored now (other tabs and syncs write there too). */
+  private async newest(): Promise<Record<string, string>> {
+    if (!this.store || !this.vault || this.vault.provider === 'demo') return this.files;
+    return localTexts(this.store, this.vault.id);
+  }
+
+  /**
+   * Parse `files` and switch to them. Files and the transactions parsed from
+   * them change together, so an edit planned at any moment refers to one state.
+   */
+  private async show(files: Record<string, string>) {
+    if (!this.vault || !this.engine) return;
+    const snap = makeSnapshot(files, this.vault.rootFile);
     this.loading = true;
     try {
       const r = await this.engine.load(snap);
       if (!r.ok) {
+        this.files = files;
         this.loadErrors = r.errors;
         return;
       }
-      await this.refreshData(r.stats, snap.revision);
+      await this.refreshData(r.stats, snap.revision, files);
     } catch (e) {
+      this.files = files;
       this.loadErrors = e instanceof EngineCallError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
     } finally {
       this.loading = false;
@@ -234,14 +333,18 @@ export class AppState {
   }
 
   /** After a successful engine.load: pull the shared lists views rely on. */
-  private async refreshData(stats: JournalStats, revision: string) {
+  private async refreshData(stats: JournalStats, revision: string, files: Record<string, string>) {
     const engine = this.engine!;
-    this.loadErrors = [];
-    this.stats = stats;
     // Only a recent window of transactions is fetched (printing every transaction
     // as JSON dominates load time on large journals); older ones load on demand.
     const begin = windowStart(stats, WINDOW_TXNS);
-    this.txns = await engine.transactions(begin ? { period: { begin } } : {});
+    const txns = await engine.transactions(begin ? { period: { begin } } : {});
+    const tagged = Object.values(files).some((t) => t.includes('clopen:')) ? await engine.transactions({ query: ['tag:^clopen$'] }) : [];
+    this.closing = closingFilter(files, tagged);
+    this.files = files;
+    this.loadErrors = [];
+    this.stats = stats;
+    this.txns = txns;
     this.txnsFrom = begin;
     this.revision = revision;
     // Lists for autocomplete and pickers rarely change on a save: refresh them
@@ -295,68 +398,102 @@ export class AppState {
 
   /** Validate patched files with hledger, then persist. Throws SaveError with hledger's messages. */
   async applyPatches(patches: Patch[], label: string, opts: { allowUndo?: boolean } = {}) {
-    if (this.readOnly) throw new SaveError([{ kind: 'internal', message: 'Another tab is editing this vault. Choose “Edit here” to edit in this tab.' }]);
-    const next = writer.apply(this.files, patches);
-    await this.commitFiles(next, label, opts);
+    await this.commitFiles(writer.apply(this.files, patches), label, opts);
   }
 
-  /** Replace whole files (new journal, imports, conflict resolution). Validates like applyPatches. */
-  async commitFiles(next: Record<string, string>, label: string, opts: { allowUndo?: boolean; skipValidation?: boolean } = {}) {
-    if (!this.vault || !this.engine) throw new Error('No vault open');
-    const changed = Object.keys({ ...this.files, ...next }).filter((p) => this.files[p] !== next[p]);
-    if (changed.length === 0) return;
-    const snap = makeSnapshot(next, this.vault.rootFile);
-    let stats: JournalStats | null = null;
-    if (!opts.skipValidation) {
-      const r = await this.engine.load(snap);
-      if (!r.ok) {
-        // engine.load keeps serving the previous snapshot on failure.
-        throw new SaveError(r.errors);
+  /** Save `next`, a version of `opts.base` (default: the files on screen). See the top of this file. */
+  commitFiles(next: Record<string, string>, label: string, opts: CommitOptions = {}): Promise<void> {
+    const base = opts.base ?? this.files;
+    const vault = this.vault;
+    if (!vault || !this.engine) return Promise.reject(new Error('No vault open'));
+    if (this.readOnly) return Promise.reject(new SaveError([{ kind: 'internal', message: 'Another tab is editing this vault. Choose “Edit here” to edit in this tab.' }]));
+    return this.exclusive(async () => {
+      if (this.vault?.id !== vault.id) throw new SaveError([{ kind: 'internal', message: 'Another journal was opened before this was saved.' }]);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (await this.commitOnce(base, next, label, opts)) return;
       }
-      stats = r.stats;
-      // Periodic (~) rules are only checked by hledger when it generates from them,
-      // so validate them over a window around today whenever any file has one.
-      const forecastErrs = Object.values(snap.files).some((t) => /^~/m.test(t)) ? await this.engine.check(snap, ['-I', `--forecast=${forecastWindow()}`]) : [];
-      if (forecastErrs.length) {
-        await this.engine.load(makeSnapshot(this.files, this.vault.rootFile));
-        throw new SaveError(forecastErrs);
-      }
-      const strict = settings.v.strictChecks;
-      if (strict.length) {
-        const errs = await this.engine.check(snap, strict);
-        if (errs.length) {
-          await this.engine.load(makeSnapshot(this.files, this.vault.rootFile));
-          throw new SaveError(errs);
-        }
-      }
+      throw new SaveError([{ kind: 'internal', message: 'The journal kept changing while saving. Try again in a moment.' }]);
+    });
+  }
+
+  /** One try; false when the stored files moved on and it should be replayed. */
+  private async commitOnce(base: Record<string, string>, next: Record<string, string>, label: string, opts: CommitOptions): Promise<boolean> {
+    const vault = this.vault!;
+    const latest = await this.newest();
+    const { files, changed, conflicts } = rebase(base, next, latest);
+    if (conflicts.length) {
+      const where = conflicts.map((c) => c.path).join(', ');
+      throw new SaveError([{ kind: 'internal', message: `The same lines in ${where} were changed on another device or tab after you opened this, so nothing was saved. Close it and open it again to see the latest version.` }], conflicts, latest);
     }
-    const before: Record<string, string | null> = {};
-    for (const p of changed) before[p] = this.files[p] ?? null;
-    await this.persist(next, changed);
-    if (opts.allowUndo !== false) this.undoStack = [...this.undoStack.slice(-19), { label, before }];
-    this.files = next;
-    if (stats) await this.refreshData(stats, snap.revision);
-    else await this.reload();
-    if (this.vault.provider !== 'demo') this.onSaved?.(this.vault, changed);
+    if (!changed.length) {
+      if (changedKeys(latest, this.files).length) await this.show(latest);
+      return true;
+    }
+    const snap = makeSnapshot(files, vault.rootFile);
+    const loaded = await this.validate(snap, latest, !!opts.skipValidation);
+    if (this.store && vault.provider !== 'demo') {
+      const saved = await saveIfUnchanged(this.store, vault.id, latest, changed.map((path) => ({ path, text: files[path] ?? null })));
+      if (!saved) return false;
+    }
+    if (opts.allowUndo !== false) {
+      const pick = (from: Record<string, string>) => Object.fromEntries(changed.filter((p) => from[p] != null).map((p) => [p, from[p]!]));
+      this.undoStack = [...this.undoStack.slice(-19), { label, before: pick(latest), after: pick(files) }];
+    }
+    if (loaded) await this.refreshData(loaded, snap.revision, files);
+    else {
+      await this.show(files);
+      // hledger can't read this yet: keep it here until it can.
+      if (this.loadErrors.length && this.syncsItself && !vault.conflicted) await this.updateVault({ conflicted: true });
+    }
+    if (vault.provider !== 'demo') await this.onSaved?.(vault, changed);
+    return true;
   }
 
-  private async persist(next: Record<string, string>, changed: string[]) {
-    if (!this.store || !this.vault || this.vault.provider === 'demo') return;
-    // saveLocal keeps the three-way-merge base, sets dirty flags and tombstones.
-    await saveLocal(this.store, this.vault.id, changed.map((path) => ({ path, text: next[path] ?? null })));
+  /**
+   * Ask hledger to read `snap` and run the checks the person chose. Problems the
+   * journal already had (`latest`) don't block an unrelated change. Returns the
+   * stats when hledger now has `snap` loaded; null when saving unread text.
+   */
+  private async validate(snap: VaultSnapshot, latest: Record<string, string>, evenIfUnread: boolean): Promise<JournalStats | null> {
+    const engine = this.engine!;
+    const before = makeSnapshot(latest, this.vault!.rootFile);
+    const restore = () => engine.load(makeSnapshot(this.files, this.vault!.rootFile));
+    const r = await engine.load(snap);
+    if (!r.ok) {
+      if (evenIfUnread) return null;
+      const already = this.loadErrors.length > 0 && same(r.errors, this.loadErrors);
+      throw new SaveError(already ? [{ kind: 'internal', message: 'The journal already has the problem below, so nothing can be added until it is fixed.' }, ...r.errors] : r.errors);
+    }
+    const checks: string[][] = [];
+    // Periodic (~) rules are only checked by hledger when it generates from them,
+    // so validate them over a window around today whenever any file has one.
+    if (Object.values(snap.files).some((t) => /^~/m.test(t))) checks.push(['-I', `--forecast=${forecastWindow()}`]);
+    if (settings.v.strictChecks.length) checks.push([...settings.v.strictChecks]);
+    for (const args of checks) {
+      const errs = await engine.check(snap, args);
+      if (!errs.length || same(errs, await engine.check(before, args))) continue;
+      await restore();
+      throw new SaveError(errs);
+    }
+    return r.stats;
   }
 
-  async undo() {
+  /** Take back one change (default: the last), leaving everything that came after it. */
+  async undo(entry = this.undoStack[this.undoStack.length - 1]) {
+    if (!entry || !this.undoStack.includes(entry)) return;
+    this.undoStack = this.undoStack.filter((e) => e !== entry);
+    try {
+      await this.commitFiles(entry.before, `Undo ${entry.label}`, { allowUndo: false, base: entry.after });
+      toasts.show(`Undid: ${entry.label}`, { tone: 'ok' });
+    } catch (e) {
+      const why = e instanceof SaveError && e.conflicts.length ? 'that part has been changed since' : (e as Error).message;
+      toasts.show(`Can't undo “${entry.label}”: ${why}`, { tone: 'error' });
+    }
+  }
+  /** For an Undo button that belongs to the change just made. */
+  undoLast(): (() => void) | undefined {
     const entry = this.undoStack[this.undoStack.length - 1];
-    if (!entry) return;
-    const next = { ...this.files };
-    for (const [p, t] of Object.entries(entry.before)) {
-      if (t == null) delete next[p];
-      else next[p] = t;
-    }
-    this.undoStack = this.undoStack.slice(0, -1);
-    await this.commitFiles(next, `Undo ${entry.label}`, { allowUndo: false });
-    toasts.show(`Undid: ${entry.label}`, { tone: 'ok' });
+    return entry && (() => void this.undo(entry));
   }
 
   // ------------------------------------------------------------------ transactions
@@ -378,23 +515,32 @@ export class AppState {
     await this.applyPatches(patches, `add “${draft.description}”`);
   }
 
-  async editTxn(txn: Txn, draft: TxnDraft) {
-    await this.applyPatches(writer.planEdit(this.snapshot!, txn, draft), `edit “${draft.description}”`);
+  /**
+   * Edits below take the files the transaction was opened from (`from`). The change is
+   * then replayed on the newest files, so it lands on the right entry even if lines
+   * moved, and says so if that entry was changed elsewhere meanwhile.
+   */
+  private planOn(from: Record<string, string>, plan: (snap: VaultSnapshot) => Patch[], label: string) {
+    return this.commitFiles(writer.apply(from, plan(makeSnapshot(from, this.vault!.rootFile))), label, { base: from });
   }
 
-  async replaceTxnText(txn: Txn, text: string) {
-    await this.applyPatches(writer.planReplaceText(this.snapshot!, txn, text), `edit “${txn.description}”`);
+  async editTxn(txn: Txn, draft: TxnDraft, from = this.files) {
+    await this.planOn(from, (snap) => writer.planEdit(snap, txn, draft), `edit “${draft.description}”`);
   }
 
-  async deleteTxn(txn: Txn) {
-    await this.applyPatches(writer.planDelete(this.snapshot!, txn), `delete “${txn.description}”`);
-    toasts.show(`Deleted “${txn.description}”`, { action: { label: 'Undo', run: () => void this.undo() } });
+  async replaceTxnText(txn: Txn, text: string, from = this.files) {
+    await this.planOn(from, (snap) => writer.planReplaceText(snap, txn, text), `edit “${txn.description}”`);
+  }
+
+  async deleteTxn(txn: Txn, from = this.files) {
+    await this.planOn(from, (snap) => writer.planDelete(snap, txn), `delete “${txn.description}”`);
+    toasts.show(`Deleted “${txn.description}”`, { action: { label: 'Undo', run: this.undoLast()! } });
   }
 
   /** Text of a transaction's source span. */
-  sourceText(txn: Txn): string | null {
+  sourceText(txn: Txn, files = this.files): string | null {
     if (!txn.source) return null;
-    const text = this.files[txn.source.file];
+    const text = files[txn.source.file];
     if (text == null) return null;
     return text.split(/\r?\n/).slice(txn.source.startLine - 1, txn.source.endLine).join('\n');
   }

@@ -1,26 +1,55 @@
 // Date range presets, as hledger begin (inclusive) / end (exclusive) dates.
-export type PresetId = 'all' | 'this-month' | 'last-month' | 'last-3' | 'last-6' | 'this-quarter' | 'last-quarter' | 'this-year' | 'last-year' | 'last-12' | 'custom';
+export type PresetId = 'all' | 'this-month' | 'last-month' | 'last-3' | 'last-6' | 'this-quarter' | 'last-quarter' | 'this-year' | 'last-year' | 'last-12' | 'tax-year' | 'last-tax-year' | 'custom';
+
+export type Range = { begin?: string; end?: string };
+export interface RangeOption {
+  id: PresetId;
+  label: string;
+}
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const monthStart = (y: number, m: number) => iso(new Date(y, m, 1));
 
-export const PRESETS: { id: PresetId; label: string }[] = [
-  { id: 'this-month', label: 'This month' },
-  { id: 'last-month', label: 'Last month' },
-  { id: 'last-3', label: '3 months' },
-  { id: 'this-quarter', label: 'This quarter' },
-  { id: 'last-quarter', label: 'Last quarter' },
-  { id: 'this-year', label: 'This year' },
-  { id: 'last-12', label: '12 months' },
-  { id: 'last-year', label: 'Last year' },
-  { id: 'all', label: 'All time' },
-  { id: 'custom', label: 'Custom' },
-];
+const LABELS: Record<PresetId, string> = {
+  all: 'All time',
+  'this-month': 'This month',
+  'last-month': 'Last month',
+  'last-3': 'Last 3 months',
+  'last-6': 'Last 6 months',
+  'last-12': 'Last 12 months',
+  'this-quarter': 'This quarter',
+  'last-quarter': 'Last quarter',
+  'this-year': 'This year',
+  'last-year': 'Last year',
+  'tax-year': 'This tax year',
+  'last-tax-year': 'Last tax year',
+  custom: 'Custom dates',
+};
 
-export function presetRange(id: PresetId, today = new Date()): { begin?: string; end?: string } {
+let taxStart = '01-01';
+/** The day a tax or financial year begins, as MM-DD ('01-01' = calendar year). */
+export function setTaxYearStart(mmdd: string) {
+  taxStart = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(mmdd) ? mmdd : '01-01';
+}
+/** The tax year containing `day`; `back` = how many years earlier. */
+export function taxYear(day: string, back = 0, start = taxStart): { begin: string; end: string } {
+  const y = Number(day.slice(0, 4)) - (day.slice(5) < start ? 1 : 0) - back;
+  return { begin: `${y}-${start}`, end: `${y + 1}-${start}` };
+}
+
+const ORDER: PresetId[] = ['all', 'this-month', 'last-month', 'last-3', 'last-6', 'last-12', 'this-quarter', 'last-quarter', 'this-year', 'last-year', 'tax-year', 'last-tax-year', 'custom'];
+/** Choices for a date menu; tax years appear when they differ from calendar years. */
+export function rangeOptions(only?: PresetId[]): RangeOption[] {
+  return (only ?? ORDER).filter((id) => taxStart !== '01-01' || !id.endsWith('tax-year')).map((id) => ({ id, label: LABELS[id] }));
+}
+export const rangeLabel = (id: PresetId) => LABELS[id];
+
+export function presetRange(id: PresetId, today = new Date()): Range {
   const y = today.getFullYear();
   const m = today.getMonth();
   switch (id) {
+    case 'tax-year': return taxYear(iso(today));
+    case 'last-tax-year': return taxYear(iso(today), 1);
     case 'this-month': return { begin: monthStart(y, m), end: monthStart(y, m + 1) };
     case 'last-month': return { begin: monthStart(y, m - 1), end: monthStart(y, m) };
     case 'last-3': return { begin: monthStart(y, m - 2), end: monthStart(y, m + 1) };
@@ -36,6 +65,23 @@ export function presetRange(id: PresetId, today = new Date()): { begin?: string;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Short label for a report column (begin date + interval). */
+/**
+ * `begin` moved forward in whole periods to the one holding `first`, the journal's first entry:
+ * empty months before the books begin would only drag an average down.
+ */
+export function startWithData(begin: string, first: string, interval: string): string {
+  const months = ({ monthly: 1, quarterly: 3, yearly: 12 } as Record<string, number>)[interval] ?? 0;
+  const at = new Date(`${begin}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || begin.length !== 10) return begin;
+  for (;;) {
+    const next = new Date(at);
+    if (months) next.setUTCMonth(next.getUTCMonth() + months);
+    else next.setUTCDate(next.getUTCDate() + (interval === 'weekly' ? 7 : 1));
+    if (next.toISOString().slice(0, 10) > first) return at.toISOString().slice(0, 10);
+    at.setTime(next.getTime());
+  }
+}
+
 export function columnLabel(begin: string, end: string): string {
   const [y, m, d] = begin.split('-').map(Number) as [number, number, number];
   const [ey, em] = end.split('-').map(Number) as [number, number];
@@ -59,4 +105,21 @@ export function humanDate(dateIso: string, today = new Date()): string {
   if (diff === -1) return 'Tomorrow';
   const wd = date.toLocaleDateString(undefined, { weekday: 'short' });
   return `${wd}, ${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== today.getFullYear() ? { year: 'numeric' } : {}) })}`;
+}
+
+/** "1 Dec", with the year when it isn't this one. */
+export function shortDate(d: string, today = new Date()): string {
+  const [y, m, day] = d.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, day).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== today.getFullYear() ? { year: 'numeric' } : {}) });
+}
+
+/** "December 2026" for a date or YYYY-MM. */
+export function monthName(d: string): string {
+  const [y, m] = d.split('-').map(Number) as [number, number];
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+/** Day of month and weekday, for the margin of a list. */
+export function dayParts(d: string): { day: string; weekday: string } {
+  const [y, m, day] = d.split('-').map(Number) as [number, number, number];
+  return { day: String(day), weekday: new Date(y, m - 1, day).toLocaleDateString(undefined, { weekday: 'short' }) };
 }

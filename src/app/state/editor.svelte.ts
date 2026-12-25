@@ -3,42 +3,66 @@ import type { Txn } from '$lib/contracts/engine';
 import type { TxnDraft } from '$lib/contracts/writer';
 import { app } from './app.svelte';
 
+/** An unfinished entry, kept on this device until it is saved or thrown away. */
+export interface KeptDraft<Form = unknown> {
+  /** The source text of the entry being edited; '' for a new one. */
+  of: string;
+  raw: boolean;
+  rawText: string;
+  form: Form;
+}
+
+const draftKey = () => `pl:draft:${app.vault?.id ?? ''}`;
+
 class EditorState {
   open = $state(false);
   /** The transaction being edited; null = new. */
   txn = $state.raw<Txn | null>(null);
-  /** Pre-filled draft (duplicate, import, reconcile). */
+  /** The files it was opened from: saving replays the change on the newest ones. */
+  files = $state.raw<Record<string, string>>({});
+  /** Pre-filled draft (duplicate, forecast). */
   initial = $state.raw<TxnDraft | null>(null);
-  /** The transaction's exact source text when it was opened (to detect changes made elsewhere). */
-  txnText = $state<string | null>(null);
   /** Open straight into raw-text mode. */
   rawMode = $state(false);
 
   detailOpen = $state(false);
   detail = $state.raw<Txn | null>(null);
-  detailText = $state<string | null>(null);
+  detailFiles = $state.raw<Record<string, string>>({});
 
-  openNew(initial: TxnDraft | null = null) {
-    this.txn = null;
-    this.initial = initial;
-    this.rawMode = false;
-    this.detailOpen = false;
-    this.open = true;
-  }
-  openEdit(txn: Txn, raw = false) {
-    // From the detail sheet, keep the text captured when it opened.
-    const sameAsDetail = this.detail === txn && this.detailText != null;
-    this.txnText = sameAsDetail ? this.detailText : app.sourceText(txn);
+  private start(txn: Txn | null, files: Record<string, string>, initial: TxnDraft | null, raw: boolean) {
     this.txn = txn;
-    this.initial = null;
+    this.files = files;
+    this.initial = initial;
     this.rawMode = raw;
     this.detailOpen = false;
     this.open = true;
   }
+  openNew(initial: TxnDraft | null = null) {
+    this.start(null, app.files, initial, false);
+  }
+  openEdit(txn: Txn, raw = false) {
+    this.start(txn, this.detail === txn && this.detailOpen ? this.detailFiles : app.files, null, raw);
+  }
   show(txn: Txn) {
     this.detail = txn;
-    this.detailText = app.sourceText(txn);
+    this.detailFiles = app.files;
     this.detailOpen = true;
+  }
+
+  keptDraft<F>(): KeptDraft<F> | null {
+    try {
+      return JSON.parse(localStorage.getItem(draftKey()) ?? 'null') as KeptDraft<F> | null;
+    } catch {
+      return null;
+    }
+  }
+  keepDraft(d: KeptDraft | null) {
+    try {
+      if (d) localStorage.setItem(draftKey(), JSON.stringify(d));
+      else localStorage.removeItem(draftKey());
+    } catch {
+      /* private mode: the draft lives only while the form is open */
+    }
   }
 }
 

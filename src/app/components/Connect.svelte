@@ -6,8 +6,9 @@
   import { authConfig, dropboxAppKey, gitProxy, gitProxyIsPlaceholder } from '$lib/config';
   import { DropboxProvider, DropboxSession } from '$lib/dropbox';
   import { GitHubRestProvider, githubSecretKey } from '$lib/git';
-  import { VaultSyncEngine, localTexts } from '$lib/sync';
+  import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
   import { guessRootFile, isEngineFile, isVaultFile } from '$lib/vault';
+  import { newJournalTemplate } from '../lib/template';
   import { app } from '../state/app.svelte';
   import { router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
@@ -53,10 +54,25 @@
     return s;
   };
 
-  async function finalize(rec: VaultRecord) {
-    const files = await localTexts(store(), rec.id);
+  /** The place exists but holds no journal: offer to start one there. */
+  let empty = $state(false);
+
+  /** A connection that didn't work out leaves nothing behind. */
+  async function discard(rec: VaultRecord) {
+    await app.deleteVault(rec.id).catch(() => {});
+  }
+
+  async function finalize(rec: VaultRecord, create = false) {
+    let files = await localTexts(store(), rec.id);
+    if (create && !guessRootFile(Object.keys(files).filter(isEngineFile))) {
+      await saveLocal(store(), rec.id, [{ path: 'main.journal', text: newJournalTemplate('$') }]);
+      files = await localTexts(store(), rec.id);
+    }
     const root = guessRootFile(Object.keys(files).filter(isEngineFile));
-    if (!root) throw new Error('No .journal / .hledger / .ledger file found there.');
+    if (!root) {
+      empty = true;
+      throw new Error('No journal (.journal, .hledger or .ledger file) was found there. Check the name, or start a new journal in that place.');
+    }
     await store().putVault({ ...rec, rootFile: root });
     await app.refreshVaults();
     await app.openVault(rec.id);
@@ -78,9 +94,12 @@
     });
   }
 
-  async function finishDropbox(pending: { name: string; folder: string }, tokens: Parameters<DropboxSession['save']>[0]) {
+  let retryDropbox = $state.raw<(() => void) | null>(null);
+  async function finishDropbox(pending: { name: string; folder: string }, tokens: Parameters<DropboxSession['save']>[0], create = false) {
     busy = true;
     error = '';
+    empty = false;
+    let made: VaultRecord | null = null;
     try {
       const rec: VaultRecord = {
         id: crypto.randomUUID(),
@@ -92,21 +111,26 @@
         remote: { kind: 'dropbox', folder: pending.folder },
       };
       await store().putVault(rec);
+      made = rec;
       await new DropboxSession({ store: store(), vaultId: rec.id, appKey: dropboxAppKey() ?? '' }).save(tokens);
       const provider = DropboxProvider.forVault(rec, store(), { appKey: dropboxAppKey() ?? '' });
       await new VaultSyncEngine({ store: store() }).sync(rec, provider);
-      await finalize(rec);
+      await finalize(rec, create);
     } catch (e) {
+      if (made) await discard(made);
       error = (e as Error).message;
+      retryDropbox = empty ? () => void finishDropbox(pending, tokens, true) : null;
       open = true;
     } finally {
       busy = false;
     }
   }
 
-  async function connectGitHub() {
+  async function connectGitHub(create = false) {
     busy = true;
     error = '';
+    empty = false;
+    let made: VaultRecord | null = null;
     try {
       const rec: VaultRecord = {
         id: crypto.randomUUID(),
@@ -125,6 +149,7 @@
         },
       };
       await store().putVault(rec);
+      made = rec;
       await store().setSecret(githubSecretKey(rec.id), tokenText.trim());
       const token = () => tokenText.trim();
       if (transport === 'rest') {
@@ -140,9 +165,10 @@
             .map(([path, text]) => ({ vaultId: rec.id, path, text, base: text, baseRev: null, dirty: false, modifiedAt: Date.now() })),
         );
       }
+      await finalize(rec, create);
       tokenText = '';
-      await finalize(rec);
     } catch (e) {
+      if (made) await discard(made);
       error = (e as Error).message;
     } finally {
       busy = false;
@@ -152,11 +178,14 @@
 
 <Sheet bind:open title={kind === 'github' ? 'Connect GitHub' : 'Connect Dropbox'} onclose={() => router.go('settings')}>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
+  {#if empty && !busy && (kind === 'github' || retryDropbox)}
+    <p><button class="btn small" type="button" onclick={() => (kind === 'github' ? void connectGitHub(true) : retryDropbox?.())}>Start a new journal there</button></p>
+  {/if}
   {#if kind === 'dropbox'}
     <form class="form" onsubmit={(e) => { e.preventDefault(); void startDropbox(); }}>
       <label class="field"><span>Name</span><input class="input" bind:value={name} placeholder="Finances" /></label>
       <label class="field"><span>Folder in Dropbox</span><input class="input mono" bind:value={folder} placeholder="/hledger" /></label>
-      <p class="muted small">You'll sign in on dropbox.com. The access token stays in this browser. PocketLedger syncs .journal, .rules, .csv and .prices files in that folder.</p>
+      <p class="muted small">You'll sign in on dropbox.com. The access token stays in this browser. PocketLedger syncs journal, rules, CSV, price and time files in that folder.</p>
     </form>
   {:else}
     <form class="form" onsubmit={(e) => { e.preventDefault(); void connectGitHub(); }}>
@@ -168,9 +197,9 @@
       <label class="field"><span>Personal access token</span><input class="input mono" type="password" autocomplete="off" bind:value={tokenText} required /></label>
       <p class="muted small">A fine-grained token with <strong>Contents: read and write</strong> on this repository. It is stored only in this browser.</p>
       <fieldset class="field">
-        <legend class="label">Mode</legend>
-        <label class="radio"><input type="radio" bind:group={transport} value="rest" /> <span><strong>Direct</strong> — syncs automatically through the GitHub API; each change is a commit. No proxy needed.</span></label>
-        <label class="radio"><input type="radio" bind:group={transport} value="git" /> <span><strong>Git</strong> — a real clone with explicit commit, pull and push. Needs a CORS proxy.</span></label>
+        <legend class="label">How to sync</legend>
+        <label class="radio"><input type="radio" bind:group={transport} value="rest" /> <span><strong>Automatic</strong>. Every change is saved to GitHub as a commit by itself.</span></label>
+        <label class="radio"><input type="radio" bind:group={transport} value="git" /> <span><strong>By hand</strong>. A real clone: you commit, pull and push. Needs a proxy you run.</span></label>
       </fieldset>
       {#if transport === 'git'}
         <label class="field"><span>CORS proxy</span><input class="input mono" bind:value={proxy} /></label>
@@ -187,19 +216,19 @@
     {#if kind === 'dropbox'}
       <button class="btn primary" type="button" onclick={startDropbox} disabled={busy}>{busy ? 'Downloading…' : 'Sign in with Dropbox'}</button>
     {:else}
-      <button class="btn primary" type="button" onclick={connectGitHub} disabled={busy || !repo.trim() || !tokenText.trim()}>{busy ? 'Downloading…' : 'Connect'}</button>
+      <button class="btn primary" type="button" onclick={() => connectGitHub()} disabled={busy || !repo.trim() || !tokenText.trim()}>{busy ? 'Downloading…' : 'Connect'}</button>
     {/if}
   {/snippet}
 </Sheet>
 
 <style>
   .form { display: grid; gap: 12px; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 10px; }
   fieldset { border: 0; padding: 0; margin: 0; }
-  .radio { display: flex; gap: 10px; align-items: flex-start; font-size: 0.88rem; padding: 6px 0; }
-  .radio input { margin-top: 4px; accent-color: var(--accent); }
-  .small { font-size: 0.82rem; }
-  .err { background: var(--neg-soft); color: var(--neg); padding: 10px 12px; border-radius: var(--radius-s); margin-bottom: 12px; font-size: 0.88rem; }
+  .radio { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fs-s); padding: 6px 0; }
+  .radio input { margin-top: 1px; }
+  .small { font-size: var(--fs-xs); }
+  .err { border-left: 4px solid var(--neg); padding: 2px 0 2px 14px; color: var(--neg); font-size: var(--fs-s); }
   .warn { color: var(--warn); }
   code { font-family: var(--mono); }
 </style>

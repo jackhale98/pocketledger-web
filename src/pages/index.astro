@@ -1,109 +1,100 @@
 ---
 import Base from '../layouts/Base.astro';
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const features = [
-  { t: 'Real hledger', d: 'Not a look-alike: hledger 1.52 itself, compiled to WebAssembly. Every balance, report, budget and CSV rule behaves exactly as on your computer.' },
-  { t: 'Your files, untouched', d: 'Edits are minimal text patches. Comments, alignment, includes and line endings survive, and every change is checked by hledger before it is saved.' },
-  { t: 'Private by design', d: 'No server, no account, no analytics. Journals stay in your browser and the storage you connect: Dropbox, GitHub, or a folder on disk.' },
-  { t: 'Works offline', d: 'Install it to your home screen. It opens without a connection and syncs when you are back online.' },
-  { t: 'Made for phones', d: 'Quick entry with autocomplete, inferred amounts and a live balance check. A full two-pane layout on desktop.' },
-  { t: 'Reports that matter', d: 'Net worth, income vs spending, balance sheet, income statement, cash flow, budgets, reconciliation, multi-currency valuation.' },
+const day = [
+  { who: 'Green Market', what: 'groceries, from credit card', amt: '-$96.30' },
+  { who: 'Bean There', what: 'coffee, from cash', amt: '-$4.75' },
+  { who: 'Acme Corp', what: 'salary, to checking', amt: '$3,200.00', in: true },
 ];
+const text = `2026-10-14 * Green Market
+    expenses:groceries        $96.30
+    liabilities:credit card
+
+2026-10-14 * Bean There
+    expenses:coffee            $4.75
+    assets:cash
+
+2026-10-14 * Acme Corp
+    assets:checking        $3,200.00
+    income:salary`;
 ---
 
-<Base title="PocketLedger — hledger in your pocket">
+<Base title="PocketLedger: your hledger journal, on every device">
   <div class="land">
-    <header class="nav">
+    <header>
       <a class="brand" href={base}>
-        <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"></rect><path d="M9 10h14M9 16h14M9 22h8" stroke="var(--accent-text)" stroke-width="2.6" stroke-linecap="round"></path></svg>
+        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="3" fill="var(--accent)"></rect><path d="M8 9h16M8 15h16" stroke="var(--accent-text)" stroke-width="2.4"></path><path d="M8 21.5h16M8 25h16" stroke="var(--hi)" stroke-width="1.8"></path></svg>
         PocketLedger
       </a>
-      <a class="btn primary" href={`${base}app/`}>Open the app</a>
+      <a class="btn" href={`${base}app/`}>Open the app</a>
     </header>
 
     <main>
-      <section class="hero">
-        <p class="eyebrow">Plain-text accounting, anywhere</p>
-        <h1>Your hledger journal,<br />in your pocket.</h1>
-        <p class="lede">PocketLedger runs the real hledger inside your browser. Add transactions on your phone, see reports on your laptop, and keep your journal as the plain text file you own.</p>
-        <div class="cta">
-          <a class="btn primary big" href={`${base}app/`}>Try it with demo data</a>
-          <a class="btn big" href="https://hledger.org">What is hledger?</a>
-        </div>
-        <p class="fine">Free and open source · GPL-3.0 · No sign-up</p>
-      </section>
+      <h1>Tap it in on your phone.<br /><span>Keep it as plain text.</span></h1>
+      <p class="lede">PocketLedger is a phone and desktop app for <a href="https://hledger.org">hledger</a> journals. It runs hledger itself inside your browser, so the figures are the ones you get at the command line.</p>
+      <p class="cta"><a class="btn primary" href={`${base}app/`}>Try it with demo data</a> <span>No account, nothing to install.</span></p>
 
-      <section class="mock" aria-hidden="true">
-        <div class="phone">
-          <div class="row h"><span>Today</span></div>
-          <div class="row"><b>G</b><span>Green Market<small>groceries → credit card</small></span><em class="neg">-$96.30</em></div>
-          <div class="row"><b>B</b><span>Bean There<small>coffee → cash</small></span><em class="neg">-$4.75</em></div>
-          <div class="row h"><span>Yesterday</span></div>
-          <div class="row"><b>A</b><span>Acme Corp<small>checking → salary</small></span><em class="pos">$3,200.00</em></div>
-          <div class="row"><b>L</b><span>Landlord<small>rent → checking</small></span><em class="neg">-$1,650.00</em></div>
-          <div class="bars"><i style="height:62%"></i><i style="height:48%"></i><i style="height:70%"></i><i style="height:55%"></i><i style="height:80%"></i><i style="height:66%"></i></div>
-        </div>
-      </section>
+      <div class="pair">
+        <figure>
+          <figcaption>What you see</figcaption>
+          <div class="ledger">
+            <p class="day">Wed 14 October</p>
+            <ul>
+              {day.map((d) => (
+                <li><span>{d.who}<small>{d.what}</small></span><b class:list={['num', d.in && 'pos']}>{d.amt}</b></li>
+              ))}
+            </ul>
+            <p class="sum total num"><span>Checking</span><span>$8,412.06</span></p>
+          </div>
+        </figure>
+        <figure>
+          <figcaption>What is in your file</figcaption>
+          <pre tabindex="0">{text}</pre>
+        </figure>
+      </div>
 
-      <section class="features">
-        {features.map((f) => (
-          <article class="card">
-            <h2>{f.t}</h2>
-            <p>{f.d}</p>
-          </article>
-        ))}
-      </section>
-
-      <section class="how card">
-        <h2>How it works</h2>
-        <ol>
-          <li><strong>Open</strong> a journal: import files, open a folder, connect Dropbox, or clone a GitHub repository.</li>
-          <li><strong>hledger parses it</strong> in a background worker on your device. Nothing is uploaded anywhere.</li>
-          <li><strong>Edit</strong> with the forms or as text. PocketLedger patches only the lines you changed, and refuses to save anything hledger can't read.</li>
-        </ol>
-      </section>
+      <dl>
+        <div><dt>Your files stay yours</dt><dd>Edits change only the lines they need to. Comments, spacing and includes are left as you wrote them, and hledger checks every change before it is saved.</dd></div>
+        <div><dt>Nobody else sees them</dt><dd>There is no PocketLedger server. Journals live in this browser and, if you like, in your own Dropbox, GitHub repository or a folder on your computer.</dd></div>
+        <div><dt>It works without a signal</dt><dd>Add it to your home screen. It opens offline and catches up when you are back online.</dd></div>
+        <div><dt>The reports are hledger's</dt><dd>Balance sheet, income statement, cash flow, budgets with carry-over, forecasts, investments, many currencies, bank imports and reconciling.</dd></div>
+      </dl>
     </main>
 
     <footer>
-      <p>PocketLedger is free software under the GNU GPL v3 or later, and includes <a href="https://hledger.org">hledger</a> (GPL-3.0-or-later) by Simon Michael and contributors. Not affiliated with the hledger project.</p>
-      <p><a href="https://github.com/jackhale98/pocketledger-web">Source code</a></p>
+      <p>Free software under the GNU GPL, version 3 or later. It includes <a href="https://hledger.org">hledger</a> by Simon Michael and contributors, and is not affiliated with that project. <a href="https://github.com/jackhale98/pocketledger-web">Source code</a></p>
     </footer>
   </div>
 </Base>
 
 <style>
-  .land { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
-  .nav { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.1rem; color: var(--text); text-decoration: none; }
-  main { display: grid; gap: 48px; padding: 24px 0 48px; }
-  .hero { max-width: 680px; }
-  .eyebrow { color: var(--accent); font-weight: 700; font-size: 0.85rem; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 12px; }
-  h1 { font-size: clamp(2.2rem, 6vw, 3.6rem); letter-spacing: -0.035em; line-height: 1.05; margin-bottom: 18px; }
-  .lede { font-size: 1.15rem; color: var(--text-2); max-width: 600px; }
-  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 28px 0 12px; }
-  .big { min-height: 50px; padding: 0 22px; font-size: 1rem; }
-  .fine { font-size: 0.85rem; color: var(--text-3); }
-  .mock { display: flex; justify-content: center; }
-  .phone { width: min(360px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 28px; padding: 14px; box-shadow: var(--shadow-3); }
-  .row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 6px; border-bottom: 1px solid var(--border); font-size: 0.92rem; }
-  .row.h { grid-template-columns: 1fr; font-size: 0.75rem; font-weight: 700; color: var(--text-2); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; border: 0; margin-top: 4px; }
-  .row b { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-strong); }
-  .row span { display: grid; font-weight: 600; }
-  .row small { font-weight: 400; color: var(--text-3); font-size: 0.78rem; }
-  .row em { font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .bars { display: flex; align-items: flex-end; gap: 8px; height: 90px; padding: 14px 6px 0; }
-  .bars i { flex: 1; background: var(--chart-1); border-radius: 4px 4px 0 0; }
-  .bars i:nth-child(even) { background: var(--chart-2); }
-  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-  .features article { padding: 20px; }
-  .features h2 { font-size: 1.05rem; margin-bottom: 8px; }
-  .features p { color: var(--text-2); font-size: 0.95rem; }
-  .how { padding: 24px; }
-  .how h2 { margin-bottom: 12px; }
-  .how ol { margin: 0; padding-left: 20px; display: grid; gap: 10px; color: var(--text-2); }
-  footer { border-top: 1px solid var(--border); padding: 24px 0 40px; color: var(--text-3); font-size: 0.85rem; display: grid; gap: 6px; }
-  @media (min-width: 900px) {
-    main { grid-template-columns: 1.2fr 1fr; align-items: center; }
-    .features, .how { grid-column: 1 / -1; }
+  .land { max-width: 1040px; margin: 0 auto; padding: 0 var(--gutter); }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: var(--fs-l); text-decoration: none; }
+  main { padding: 6vh 0 56px; }
+  h1 { font-size: clamp(2.1rem, 1.2rem + 4.6vw, 4rem); line-height: 1.08; letter-spacing: -0.025em; }
+  h1 span { background: linear-gradient(var(--hi), var(--hi)) 0 88% / 100% 0.28em no-repeat; }
+  :global(:root[data-theme='dark']) h1 span { background-size: 100% 0.08em; background-position: 0 100%; }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme='light'])) h1 span { background-size: 100% 0.08em; background-position: 0 100%; }
   }
+  .lede { font-size: var(--fs-l); max-width: 38rem; margin: 24px 0; line-height: 1.5; }
+  .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: var(--fs-s); color: var(--text-3); }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 36px 56px; margin: 64px 0; }
+  figure { margin: 0; min-width: 0; }
+  figcaption { font-weight: 600; padding-bottom: 8px; border-bottom: 1.5px solid var(--rule); }
+  .day { font-size: var(--fs-s); color: var(--text-3); padding: 12px 0 4px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+  li span { display: grid; }
+  small { font-size: var(--fs-s); color: var(--text-3); }
+  li b { font-weight: 400; }
+  .sum { display: flex; justify-content: space-between; margin-top: 14px; padding: 8px 0; }
+  pre { margin: 0; padding: 14px 0; overflow-x: auto; font-family: var(--mono); font-size: var(--fs-s); line-height: 1.55; }
+  dl { margin: 0; }
+  dl div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 4px 40px; padding: 16px 0; border-top: 1px solid var(--border); }
+  dt { font-weight: 600; max-width: 15rem; }
+  dd { margin: 0; color: var(--text-2); line-height: 1.5; }
+  @media (min-width: 720px) { dl div { grid-template-columns: 15rem 1fr; } }
+  footer { border-top: 1.5px solid var(--rule); padding: 16px 0 40px; font-size: var(--fs-s); color: var(--text-3); }
 </style>

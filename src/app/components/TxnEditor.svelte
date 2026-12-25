@@ -3,13 +3,14 @@
   import type { EngineError, Status } from '$lib/contracts/engine';
   import type { PostingDraft, TxnDraft } from '$lib/contracts/writer';
   import type { AmountStyle } from '$lib/contracts/amount';
-  import { draftFromTxn, writer } from '$lib/journal/writer';
-  import { formatAmount, styleFor } from '$lib/engine/decimal';
+  import { draftFromText, writer } from '$lib/journal/writer';
+  import { dec, formatAmount, styleFor } from '$lib/engine/decimal';
+  import { splitDescription } from '../lib/names';
   import { makeSnapshot } from '$lib/vault';
   import { app, SaveError } from '../state/app.svelte';
   import { editor } from '../state/editor.svelte';
   import { toasts } from '../state/toast.svelte';
-  import { balanceOf, parseAmountInput, todayISO, toJournalNumber } from '../lib/amounts';
+  import { balanceOf, journalAmount, parseAmountInput, todayISO, toJournalNumber } from '../lib/amounts';
   import Sheet from './Sheet.svelte';
   import Icon from './Icon.svelte';
   import Autocomplete from './Autocomplete.svelte';
@@ -23,11 +24,26 @@
     /** Posting note (comment); shown when non-empty or opened. */
     note: string;
     showNote: boolean;
-    /** Untouched parts of an existing posting, kept verbatim. */
+    /** What one unit (or all of it) cost or sold for: hledger's `@` / `@@`. */
+    price: string;
+    priceKind: '@' | '@@';
+    showPrice: boolean;
+    /** Untouched parts of an existing posting, kept verbatim (lots like `{$50}` stay in keep.cost). */
     keep: Omit<PostingDraft, 'account' | 'amount' | 'commodity' | 'comment'>;
   }
+  /** Everything typed, as kept on this device until saved. */
+  interface Form {
+    date: string;
+    date2: string;
+    status: Status;
+    description: string;
+    code: string;
+    comment: string;
+    rows: Omit<Row, 'key'>[];
+    targetFile: string;
+    targetTouched: boolean;
+  }
 
-  const STALE = 'This transaction was changed elsewhere (a sync or another tab) since you opened it. Close it and open it again.';
   let key = 0;
   let date = $state(todayISO());
   let date2 = $state('');
@@ -41,12 +57,18 @@
   let rawText = $state('');
   let rawErrors = $state<EngineError[]>([]);
   let errors = $state<EngineError[]>([]);
+  let errorTitle = $state('');
   let saving = $state(false);
   let targetFile = $state('');
   let autofilled = $state(false);
   let targetTouched = $state(false);
-  /** The transaction being edited, re-found in the current files (null if it changed elsewhere). */
-  let current = $state.raw<import('$lib/contracts/engine').Txn | null>(null);
+  /** This form was restored from an entry that wasn't finished last time. */
+  let restored = $state(false);
+  let modeNote = $state('');
+  /** The form and text as opened: anything different is unfinished work. */
+  let pristine = '';
+  /** The form as it was when the text was last made from it (or it from the text). */
+  let inStep = '';
 
   const isEdit = $derived(!!editor.txn);
   const accountNames = $derived(app.accounts.map((a) => a.name));
@@ -60,7 +82,28 @@
   const styleOf = (c: string) => styles.get(c) ?? styleFor(c);
   const journalFiles = $derived(app.engineFiles().filter((f) => /\.(journal|hledger|ledger|j)$/i.test(f)));
 
-  const blank = (account = '', amount = '', commodity = ''): Row => ({ key: key++, account, amount, commodity, note: '', showNote: false, keep: {} });
+  const blank = (): Row => ({ key: key++, account: '', amount: '', commodity: '', note: '', showNote: false, price: '', priceKind: '@', showPrice: false, keep: {} });
+  function rowFrom(p: PostingDraft): Row {
+    const { account, amount, commodity, comment: note, cost, ...keep } = p;
+    // A plain price becomes a field; anything with a lot (`{…}`) is kept exactly as written.
+    const m = /^(@@?)\s*([^{}[\]]+)$/.exec(cost?.trim() ?? '');
+    return {
+      ...blank(), account, amount: amount ?? '', commodity: commodity ?? '', note: note ?? '', showNote: !!note,
+      ...(m ? { price: m[2]!.trim(), priceKind: m[1] as '@' | '@@', showPrice: true } : {}),
+      keep: { ...keep, ...(cost && !m ? { cost } : {}) },
+    };
+  }
+  const formNow = (): Form => ({ date, date2, status, description, code, comment, rows: rows.map(({ key: _k, ...r }) => ({ ...r, showNote: false, showPrice: false })), targetFile, targetTouched });
+  function applyDraft(d: TxnDraft) {
+    date = d.date;
+    date2 = d.date2 ?? '';
+    status = d.status ?? '';
+    description = d.description;
+    code = d.code ?? '';
+    comment = d.comment ?? '';
+    rows = d.postings.map(rowFrom);
+    showMore = !!(code || comment || date2);
+  }
 
   // Initialise each time the sheet opens.
   $effect(() => {
@@ -73,48 +116,63 @@
   function init() {
     errors = [];
     rawErrors = [];
+    modeNote = '';
     autofilled = false;
+    restored = false;
     targetTouched = false;
     raw = editor.rawMode;
+    applyDraft({ date: todayISO(), description: '', postings: [] });
     let d: TxnDraft | null = editor.initial;
-    current = null;
-    if (editor.txn && app.snapshot) {
-      current = app.relocate(editor.txn, editor.txnText);
-      if (!current) errors = [{ kind: 'internal', message: STALE }];
-      else
-        try {
-          d = draftFromTxn(current, app.snapshot);
-        } catch (e) {
-          errors = [{ kind: 'internal', message: (e as Error).message }];
-        }
-      rawText = current ? (app.sourceText(current) ?? '') : '';
+    rawText = '';
+    if (editor.txn) {
+      rawText = app.sourceText(editor.txn, editor.files) ?? '';
+      try {
+        d = draftFromText(rawText);
+      } catch (e) {
+        fail(e);
+      }
     }
     targetFile = app.targetFor(d?.date ?? todayISO());
-    if (d) {
-      date = d.date;
-      date2 = d.date2 ?? '';
-      status = d.status ?? '';
-      description = d.description;
-      code = d.code ?? '';
-      comment = d.comment ?? '';
-      rows = d.postings.map((p) => {
-        const { account, amount, commodity, comment: note, ...keep } = p;
-        return { key: key++, account, amount: amount ?? '', commodity: commodity ?? '', note: note ?? '', showNote: !!note, keep };
-      });
-      showMore = !!(code || comment || date2);
-      if (!editor.txn) rawText = writer.formatTxn(d, writer.inferStyle(app.files[targetFile] ?? ''));
-    } else {
-      date = todayISO();
-      date2 = '';
-      status = '';
-      description = '';
-      code = '';
-      comment = '';
-      rows = [blank(), blank()];
-      showMore = false;
-      rawText = '';
-    }
+    if (d) applyDraft(d);
+    if (d && !editor.txn) rawText = asText();
     while (rows.length < 2) rows.push(blank());
+    inStep = pristine = JSON.stringify(formNow());
+    pristineText = rawText;
+    // Pick up where an unfinished entry was left.
+    const kept = editor.initial ? null : editor.keptDraft<Form>();
+    if (kept && kept.of === sourceNow()) {
+      ({ date, date2, status, description, code, comment, targetFile, targetTouched } = kept.form);
+      rows = kept.form.rows.map((r) => ({ ...r, key: key++, showNote: !!r.note, showPrice: !!r.price }));
+      showMore = !!(code || comment || date2);
+      rawText = kept.rawText;
+      raw = kept.raw;
+      inStep = raw ? JSON.stringify(formNow()) : '';
+      restored = true;
+    }
+  }
+  let pristineText = '';
+  const sourceNow = () => (editor.txn ? (app.sourceText(editor.txn, editor.files) ?? '') : '');
+  const dirty = $derived(JSON.stringify(formNow()) !== pristine || (raw && rawText !== pristineText));
+
+  // Keep what is typed on this device: closing the sheet, a stray tap or the phone
+  // discarding the page must not lose it.
+  $effect(() => {
+    if (!editor.open) return;
+    const d = { of: sourceNow(), raw, rawText, form: formNow() };
+    if (dirty) editor.keepDraft(d);
+    else if (untrack(() => restored)) editor.keepDraft(null);
+  });
+  function closed() {
+    if (!dirty || saving) return;
+    toasts.show(isEdit ? 'Your changes are kept until you open this again' : 'Your unfinished entry is kept', { action: { label: 'Throw away', run: () => editor.keepDraft(null) } });
+  }
+  function startOver() {
+    editor.keepDraft(null);
+    untrack(init);
+  }
+  function fail(e: unknown) {
+    errors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
+    errorTitle = e instanceof SaveError && e.conflicts.length ? 'Changed somewhere else' : 'Not saved yet';
   }
 
   // New entries go to the file for their year (split-by-year journals) unless the user picked one.
@@ -126,22 +184,28 @@
   // Autofill postings from the most recent transaction with the same payee (like `hledger add`).
   async function autofill(payee: string) {
     if (isEdit || autofilled) return;
-    const same = (t: import('$lib/contracts/engine').Txn) => t.description === payee || t.description.split('|')[0]!.trim() === payee;
+    type T = import('$lib/contracts/engine').Txn;
+    const same = (t: T) => !!t.source && (t.description === payee || splitDescription(t.description).payee === payee);
     let prev = [...app.txns].reverse().find(same);
     if (!prev && app.engine) {
       // Older than the loaded window: ask hledger for this payee's transactions.
       const re = payee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       prev = (await app.engine.transactions({ query: [`desc:^${re}`] }).catch(() => [])).filter(same).pop();
     }
-    if (!prev) return;
-    if (rows.some((r) => r.account || r.amount)) return;
-    description = prev.description;
-    rows = prev.postings.map((p, i) => {
-      const a = p.amount[0];
-      const show = a && !(p.inferred || (i === prev.postings.length - 1 && prev.postings.length === 2));
-      return blank(p.account, show ? toJournalNumber(a.quantity, a.style) : '', show ? a.commodity : '');
-    });
-    autofilled = true;
+    if (!prev || rows.some((r) => r.account || r.amount || r.note)) return;
+    // From its own text: what was written, without amounts hledger worked out or lines added by rules.
+    const text = app.sourceText(prev);
+    if (!text) return;
+    try {
+      const d = draftFromText(text);
+      description = d.description;
+      rows = d.postings.map(({ comment: _c, assertion: _a, status: _s, ...p }) => rowFrom(p));
+      if (rows.length === 2 && rows.every((r) => r.amount) && !rows.some((r) => r.price || r.keep.cost)) rows[1]!.amount = '';
+      while (rows.length < 2) rows.push(blank());
+      autofilled = true;
+    } catch {
+      /* unusual text: leave the form as it is */
+    }
   }
 
   const parsed = $derived(
@@ -151,13 +215,29 @@
       return { ...p, commodity: p.commodity ?? c0 };
     }),
   );
-  const balance = $derived(
-    balanceOf(parsed.map((p, i) => ({ quantity: p.quantity, commodity: p.commodity, hasCost: !!rows[i]?.keep.cost }))),
+  const prices = $derived(
+    rows.map((r) => {
+      if (!r.price.trim()) return null;
+      const p = parseAmountInput(r.price, styleOf(defaultCommodity).decimalMark);
+      return { ...p, commodity: p.commodity ?? defaultCommodity };
+    }),
   );
+  /** What each line counts for when balancing: an amount with a price counts at that price. */
+  const counted = $derived(
+    parsed.map((p, i) => {
+      const price = prices[i];
+      const lot = !!rows[i]?.keep.cost;
+      if (p.quantity == null || !price?.quantity) return { quantity: p.quantity, commodity: p.commodity, hasCost: lot };
+      const q = rows[i]!.priceKind === '@' ? dec(p.quantity).times(price.quantity) : dec(price.quantity).abs().times(p.quantity.startsWith('-') ? -1 : 1);
+      return { quantity: q.toString(), commodity: price.commodity, hasCost: lot };
+    }),
+  );
+  const balance = $derived(balanceOf(counted.filter((_, i) => rows[i]?.keep.type !== 'virtual')));
   const inferred = $derived.by(() => {
     if (balance.status !== 'ok' || balance.blanks !== 1) return null;
-    const [c, v] = [...balance.sums.entries()][0] ?? [defaultCommodity, null];
-    if (!v) return null;
+    const left = [...balance.sums.entries()].filter(([, v]) => !v.isZero());
+    if (left.length !== 1) return null;
+    const [c, v] = left[0]!;
     return formatAmount({ commodity: c, quantity: v.neg().toString(), style: styleOf(c) });
   });
   const unbalancedBy = $derived.by(() => {
@@ -168,7 +248,7 @@
       .map(([c, v]) => formatAmount({ commodity: c, quantity: v.toString(), style: styleOf(c) }))
       .join(', ');
   });
-  const amountErrors = $derived(parsed.map((p) => p.error));
+  const amountErrors = $derived(parsed.map((p, i) => p.error ?? prices[i]?.error));
   const filledRows = $derived(rows.filter((r) => r.account.trim()));
   /** Why Save is disabled, in words (null = can save). */
   const blocked = $derived.by(() => {
@@ -179,8 +259,9 @@
     const bad = amountErrors.findIndex(Boolean);
     if (bad >= 0) return `Amount ${bad + 1} isn't a number`;
     if (filledRows.length < 2 && !filledRows.some((r) => r.keep.type === 'virtual')) return 'Enter at least two accounts';
-    if (balance.status === 'unbalanced') return balance.blanks > 1 ? 'Leave at most one amount blank' : `Doesn't balance: off by ${unbalancedBy}`;
-    if (isEdit && !current) return 'Reopen this transaction: it changed elsewhere';
+    if (balance.status === 'unbalanced') return balance.blanks > 1 ? 'Leave at most one amount blank' : `Off by ${unbalancedBy}`;
+    const priceless = rows.findIndex((r) => r.price.trim() && !r.amount.trim());
+    if (priceless >= 0) return `Posting ${priceless + 1} has a price but no amount`;
     return null;
   });
   const canSave = $derived(!saving && blocked === null);
@@ -195,6 +276,11 @@
       if (p.quantity != null) {
         pd.amount = toJournalNumber(p.quantity, styleOf(p.commodity));
         pd.commodity = p.commodity;
+        const price = prices[i];
+        if (price?.quantity) {
+          const wrote = /^[\d.,]+$/.test(r.price.trim()) ? journalAmount(price.commodity, price.quantity, styleOf(price.commodity)) : r.price.trim();
+          pd.cost = `${r.priceKind} ${wrote}`;
+        }
       }
       postings.push(pd);
     });
@@ -206,66 +292,99 @@
     return d;
   }
 
+  const asText = () => writer.formatTxn(toDraft(), writer.inferStyle(editor.files[editor.txn?.source?.file ?? targetFile] ?? ''));
+  const textDraft = $derived.by(() => {
+    try {
+      // One dated entry and nothing else can go back into the form.
+      return rawText.split('\n').filter((l) => /^\S/.test(l) && !/^[;#*]/.test(l)).length === 1 ? draftFromText(rawText.trim()) : null;
+    } catch {
+      return null;
+    }
+  });
+
   async function save() {
     saving = true;
     errors = [];
     try {
-      // Re-find the transaction now: a sync or another tab may have moved or changed it.
-      const t = editor.txn ? app.relocate(editor.txn, editor.txnText) : null;
-      if (editor.txn && !t) throw new SaveError([{ kind: 'internal', message: STALE }]);
+      const t = editor.txn;
       if (raw) {
-        if (t) await app.replaceTxnText(t, rawText);
-        else await app.applyPatches([{ op: 'append', file: targetFile, text: rawText.replace(/\s+$/, '') }], 'add transaction');
-      } else if (t) await app.editTxn(t, toDraft());
+        if (t) await app.replaceTxnText(t, rawText, editor.files);
+        else await app.applyPatches([{ op: 'append', file: targetFile, text: rawText.replace(/\s+$/, '') }], textDraft ? `add “${textDraft.description}”` : 'add transactions');
+      } else if (t) await app.editTxn(t, toDraft(), editor.files);
       else await app.addTxn(toDraft(), targetFile);
-      toasts.show(isEdit ? 'Saved' : 'Transaction added', { tone: 'ok' });
+      const run = app.undoLast();
+      editor.keepDraft(null);
       editor.open = false;
+      toasts.show(isEdit ? 'Saved' : 'Added', { tone: 'ok', ...(run ? { action: { label: 'Undo', run } } : {}) });
     } catch (e) {
-      errors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
+      fail(e);
     } finally {
       saving = false;
     }
   }
 
+  let confirming = $state(false);
   async function remove() {
     if (!editor.txn) return;
+    if (!confirming) {
+      confirming = true;
+      return;
+    }
     saving = true;
     try {
-      const t = app.relocate(editor.txn, editor.txnText);
-      if (!t) throw new SaveError([{ kind: 'internal', message: STALE }]);
-      await app.deleteTxn(t);
+      await app.deleteTxn(editor.txn, editor.files);
+      editor.keepDraft(null);
       editor.open = false;
     } catch (e) {
-      errors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
+      fail(e);
     } finally {
       saving = false;
+      confirming = false;
     }
   }
 
-  // Switching to text mode renders the current form; text is validated live by hledger.
+  // Both directions carry what was typed; text nobody changed keeps its own layout.
   function toggleRaw() {
+    modeNote = '';
     if (!raw) {
-      const style = writer.inferStyle(app.files[editor.txn?.source?.file ?? targetFile] ?? '');
-      if (!editor.txn || rawText === '') rawText = writer.formatTxn(toDraft(), style);
+      if (JSON.stringify(formNow()) !== inStep || !rawText) rawText = asText();
+    } else if (rawText.trim() !== '') {
+      if (!textDraft) {
+        modeNote = 'This text holds more than one entry (or something the form has no field for), so it can only be edited as text.';
+        return;
+      }
+      applyDraft(textDraft);
+      while (rows.length < 2) rows.push(blank());
     }
+    inStep = JSON.stringify(formNow());
     raw = !raw;
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let checked = $state('');
   $effect(() => {
     if (!raw || !editor.open || !app.engine || !app.vault) return;
     const text = rawText;
+    const engine = app.engine;
+    const root = app.vault.rootFile;
     clearTimeout(timer);
+    let on = true;
     timer = setTimeout(async () => {
+      let found: EngineError[];
       try {
+        const from = editor.files;
         const files = editor.txn
-          ? writer.apply(app.files, writer.planReplaceText(app.snapshot!, editor.txn, text))
-          : writer.apply(app.files, [{ op: 'append', file: targetFile, text }]);
-        rawErrors = await app.engine!.check(makeSnapshot(files, app.vault!.rootFile));
+          ? writer.apply(from, writer.planReplaceText(makeSnapshot(from, root), editor.txn, text))
+          : writer.apply(from, [{ op: 'append', file: targetFile, text }]);
+        found = text.trim() ? await engine.check(makeSnapshot(files, root)) : [];
       } catch (e) {
-        rawErrors = [{ kind: 'internal', message: (e as Error).message }];
+        found = [{ kind: 'internal', message: (e as Error).message }];
       }
+      if (!on) return;
+      rawErrors = found;
+      checked = text;
     }, 450);
+    return () => (on = false);
   });
 
   function flipSign(i: number) {
@@ -275,12 +394,13 @@
   }
 </script>
 
-<Sheet bind:open={editor.open} title={isEdit ? 'Edit transaction' : 'New transaction'} wide={raw}>
-  {#if errors.length}<ErrorPanel title="hledger rejected this change; nothing was saved" {errors} compact />{/if}
+<Sheet bind:open={editor.open} title={isEdit ? 'Edit' : 'New transaction'} wide={raw} keepOpen={dirty} onclose={closed}>
+  {#if errors.length}<ErrorPanel title={errorTitle} {errors} compact />{/if}
+  {#if restored}<p class="restored"><mark>Unfinished</mark> This is what you had typed last time. <button class="link" type="button" onclick={startOver}>Start over</button></p>{/if}
 
   <div class="mode">
     <button class="chip" type="button" aria-pressed={!raw} onclick={() => raw && toggleRaw()}>Form</button>
-    <button class="chip" type="button" aria-pressed={raw} onclick={() => !raw && toggleRaw()}><Icon name="code" size={16} /> Text</button>
+    <button class="chip" type="button" aria-pressed={raw} onclick={() => !raw && toggleRaw()}>Text</button>
     {#if !isEdit && journalFiles.length > 1}
       <label class="target">
         <span class="sr-only">Save to file</span>
@@ -290,147 +410,137 @@
       </label>
     {/if}
   </div>
+  {#if modeNote}<p class="small" role="status">{modeNote}</p>{/if}
 
   {#if raw}
     <label class="field">
       <span>Journal text</span>
       <textarea class="input" rows="10" bind:value={rawText} spellcheck="false" autocapitalize="off" aria-describedby="raw-status"></textarea>
     </label>
-    <p id="raw-status" class="raw-status" role="status">
-      {#if rawErrors.length}<span class="neg"><Icon name="alert" size={16} /> hledger: {rawErrors[0]?.message.split('\n').slice(-3).join(' ')}</span>
-      {:else}<span class="pos"><Icon name="check" size={16} /> hledger reads this</span>{/if}
+    <p id="raw-status" class="small" role="status">
+      {#if !rawText.trim()}<span class="muted">Type or paste an entry.</span>
+      {:else if checked !== rawText}<span class="muted">Checking…</span>
+      {:else if rawErrors.length}<span class="neg">hledger: {rawErrors[0]?.message.split('\n').slice(-3).join(' ')}</span>
+      {:else}<span class="muted">hledger can read this.</span>{/if}
     </p>
   {:else}
     <form class="form" onsubmit={(e) => { e.preventDefault(); if (canSave) void save(); }}>
-      <div class="row2">
-        <label class="field"><span>Date</span><input class="input" type="date" bind:value={date} required /></label>
-        <fieldset class="field status">
-          <legend class="label">Status</legend>
-          <div class="seg" role="radiogroup" aria-label="Status">
-            {#each [['', 'None'], ['!', 'Pending'], ['*', 'Cleared']] as [v, l] (v)}
-              <button type="button" role="radio" aria-checked={status === v} onclick={() => (status = v as Status)}>{l}</button>
-            {/each}
-          </div>
-        </fieldset>
-      </div>
-
       <div class="field">
         <label class="label" for="txn-desc">Description</label>
-        <Autocomplete id="txn-desc" label="Description" bind:value={description} options={app.payees} placeholder="Payee | note" onpick={autofill} />
+        <Autocomplete id="txn-desc" label="Description" bind:value={description} options={app.payees} placeholder="Who or what" onpick={autofill} />
+      </div>
+      <div class="row2">
+        <label class="field"><span>Date</span><input class="input" type="date" bind:value={date} required /></label>
+        <label class="field"><span>Status</span>
+          <select class="input" bind:value={status}><option value="">Unmarked</option><option value="!">Pending</option><option value="*">Cleared</option></select>
+        </label>
       </div>
 
-      {#if showMore}
-        <div class="row2">
-          <label class="field"><span>Code</span><input class="input" bind:value={code} placeholder="e.g. 1042" autocapitalize="off" /></label>
-          <label class="field"><span>Secondary date</span><input class="input" type="date" bind:value={date2} /></label>
-        </div>
-        <label class="field"><span>Comment</span><textarea class="input note" rows={Math.max(1, comment.split('\n').length)} bind:value={comment} placeholder="tag: value, note"></textarea></label>
-      {:else}
-        <button type="button" class="link" onclick={() => (showMore = true)}>+ Code, secondary date or comment</button>
-      {/if}
-
       <div class="postings" role="group" aria-label="Postings">
-        <div class="phead"><span>Account</span><span>Amount</span></div>
         {#each rows as r, i (r.key)}
-          <div class="posting">
-            <Autocomplete id="acct-{r.key}" label="Account {i + 1}" bind:value={r.account} options={accountNames} placeholder="expenses:food" />
+          <div class="posting" class:more={rows.length > 2}>
+            <Autocomplete id="acct-{r.key}" label="Account {i + 1}" bind:value={r.account} options={accountNames} placeholder={i === 0 ? 'expenses:food' : 'assets:checking'} />
             <div class="amt">
               <button type="button" class="sign" onclick={() => flipSign(i)} aria-label="Flip sign of amount {i + 1}">±</button>
               <input
                 class="input num"
                 inputmode="decimal"
                 aria-label="Amount {i + 1}"
-                aria-invalid={!!amountErrors[i]}
+                aria-invalid={!!parsed[i]?.error}
                 bind:value={r.amount}
-                placeholder={!r.amount && inferred && balance.blanks === 1 ? inferred : defaultCommodity === '$' ? '0.00' : `0.00 ${defaultCommodity}`}
+                placeholder={!r.amount && inferred && balance.blanks === 1 ? inferred : '0.00'}
               />
               <label class="sr-only" for="comm-{r.key}">Commodity {i + 1}</label>
               <input id="comm-{r.key}" class="input comm" list="pl-commodities" bind:value={r.commodity} placeholder={defaultCommodity} autocapitalize="off" autocorrect="off" spellcheck="false" />
             </div>
-            {#if r.keep.cost || r.keep.assertion}
-              <p class="kept">
-                {#if r.keep.cost}<span class="badge">{r.keep.cost}</span>{/if}
-                {#if r.keep.assertion}<span class="badge">{r.keep.assertion}</span>{/if}
-              </p>
-            {/if}
-            {#if r.showNote}
-              <label class="sr-only" for="note-{r.key}">Note for posting {i + 1}</label>
-              <input id="note-{r.key}" class="input pnote" bind:value={r.note} placeholder="Posting note (tags allowed)" />
-            {:else}
-              <button type="button" class="link small" onclick={() => (r.showNote = true)}>+ Note</button>
-            {/if}
             {#if rows.length > 2}
-              <button type="button" class="icon-btn rm" onclick={() => (rows = rows.filter((x) => x.key !== r.key))} aria-label="Remove posting {i + 1}"><Icon name="minus" size={18} /></button>
+              <button type="button" class="icon-btn rm" onclick={() => (rows = rows.filter((x) => x.key !== r.key))} aria-label="Remove posting {i + 1}"><Icon name="x" size={18} /></button>
             {/if}
+            <div class="extras">
+              {#if r.keep.type && r.keep.type !== 'regular'}<span class="badge">{r.keep.type === 'virtual' ? '( ) virtual' : '[ ] balanced virtual'}</span>{/if}
+              {#if r.keep.cost}<span class="badge">{r.keep.cost}</span>{/if}
+              {#if r.keep.assertion}<span class="badge">balance {r.keep.assertion}</span><button type="button" class="link" onclick={() => (r.keep = { ...r.keep, assertion: undefined as never })}>Remove check</button>{/if}
+              {#if r.showPrice || (!r.keep.cost && (parsed[i]?.quantity ?? null) !== null && parsed[i]!.commodity !== defaultCommodity)}
+                <span class="price">
+                  <label class="sr-only" for="pk-{r.key}">Price is</label>
+                  <select id="pk-{r.key}" class="input" bind:value={r.priceKind}><option value="@">at, each</option><option value="@@">for, in total</option></select>
+                  <input class="input num" inputmode="decimal" aria-label="Price {i + 1}" aria-invalid={!!prices[i]?.error} bind:value={r.price} placeholder={defaultCommodity === '$' ? '$0.00' : `0.00 ${defaultCommodity}`} autocapitalize="off" />
+                </span>
+              {:else if !r.keep.cost}<button type="button" class="link" onclick={() => (r.showPrice = true)}>Price</button>{/if}
+              {#if r.showNote}
+                <label class="sr-only" for="note-{r.key}">Note for posting {i + 1}</label>
+                <input id="note-{r.key}" class="input pnote" bind:value={r.note} placeholder="Note" />
+              {:else}<button type="button" class="link" onclick={() => (r.showNote = true)}>Note</button>{/if}
+            </div>
           </div>
         {/each}
         <datalist id="pl-commodities">{#each commodityNames as c (c)}<option value={c}></option>{/each}</datalist>
-        <button type="button" class="btn small ghost" onclick={() => rows.push(blank())}><Icon name="plus" size={16} /> Add posting</button>
+      </div>
+      <div class="under">
+        <button type="button" class="link" onclick={() => rows.push(blank())}>Add a line</button>
+        <p class="small" role="status" aria-live="polite">
+          {#if balance.status === 'unbalanced'}<mark>{balance.blanks > 1 ? unbalancedBy : `Off by ${unbalancedBy}`}</mark>
+          {:else if inferred}<span class="muted">The blank amount will be {inferred}</span>
+          {:else if balance.status === 'ok'}<span class="muted">Balanced</span>
+          {:else if balance.status === 'unknown'}<span class="muted">hledger checks the balance when you save</span>
+          {:else}<span class="muted">One amount can be left blank</span>{/if}
+        </p>
       </div>
 
-      <div class="balance" role="status" aria-live="polite">
-        {#if balance.status === 'unbalanced'}
-          <span class="badge err">Unbalanced</span> <span class="neg">{unbalancedBy}</span>
-        {:else if inferred}
-          <span class="badge ok">Balanced</span> <span class="muted">blank posting gets {inferred}</span>
-        {:else if balance.status === 'ok'}
-          <span class="badge ok">Balanced</span>
-        {:else if balance.status === 'unknown'}
-          <span class="badge">Costs / several commodities</span> <span class="muted">hledger will check it on save</span>
-        {:else}
-          <span class="muted">Enter amounts; one may be left blank for hledger to infer.</span>
-        {/if}
-      </div>
+      {#if showMore}
+        <label class="field"><span>Note</span><textarea class="input note" rows={Math.max(2, comment.split('\n').length)} bind:value={comment} placeholder="Anything to remember; tags like receipt: https://…"></textarea></label>
+        <div class="row2">
+          <label class="field"><span>Code</span><input class="input" bind:value={code} placeholder="Check or invoice number" autocapitalize="off" /></label>
+          <label class="field"><span>Second date</span><input class="input" type="date" bind:value={date2} /></label>
+        </div>
+      {:else}
+        <button type="button" class="link" onclick={() => (showMore = true)}>Add a note, code or second date</button>
+      {/if}
       <button type="submit" hidden aria-label="Save"></button>
     </form>
   {/if}
 
   {#snippet footer()}
+    {#if !raw && blocked && dirty}<span class="why" role="status">{blocked}</span>{/if}
     {#if isEdit}
-      <button class="btn danger" type="button" onclick={remove} disabled={saving}><Icon name="trash" size={18} /> Delete</button>
-      <span style="flex:1"></span>
+      <button class="btn danger" type="button" onclick={remove} disabled={saving}>{confirming ? 'Really delete?' : 'Delete'}</button>
+      <span class="gap"></span>
     {/if}
-    {#if !raw && blocked && (description || rows.some((r) => r.account || r.amount))}<span class="why" role="status">{blocked}</span>{/if}
-    <button class="btn" type="button" onclick={() => (editor.open = false)}>Cancel</button>
-    <button class="btn primary" type="button" onclick={save} disabled={raw ? saving || rawErrors.length > 0 : !canSave}>
+    <button class="btn" type="button" onclick={() => { editor.open = false; closed(); }}>Close</button>
+    <button class="btn primary" type="button" onclick={save} disabled={raw ? saving || !rawText.trim() || checked !== rawText || (rawErrors.length > 0 && !app.loadErrors.length) : !canSave}>
       {saving ? 'Saving…' : isEdit ? 'Save' : 'Add'}
     </button>
   {/snippet}
 </Sheet>
 
 <style>
-  .form { display: grid; gap: 14px; }
-  .mode { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .mode { display: flex; gap: 6px 20px; align-items: center; flex-wrap: wrap; }
   .target { margin-left: auto; min-width: 0; }
-  .target select { min-height: 34px; padding: 4px 8px; font-size: 0.85rem; max-width: 220px; }
-  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  legend { margin-bottom: 6px; }
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border-strong); border-radius: var(--radius-s); overflow: hidden; min-height: var(--tap); }
-  .seg button { border: 0; background: var(--surface); font-size: 0.82rem; font-weight: 560; padding: 0 4px; }
-  .seg button + button { border-left: 1px solid var(--border); }
-  .seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent-strong); }
-  .note { min-height: 0; font-family: var(--font); font-size: 1rem; line-height: 1.4; resize: vertical; }
-  .pnote { grid-column: 1 / -1; min-height: 36px; padding: 6px 10px; font-size: 0.88rem; }
-  .link.small { grid-column: 1 / -1; font-size: 0.8rem; padding: 0; margin-top: -4px; }
-  .why { margin-right: auto; font-size: 0.82rem; color: var(--warn); align-self: center; }
-  .link { justify-self: start; background: none; border: 0; color: var(--accent); font-weight: 600; font-size: 0.88rem; padding: 2px 0; }
-  .postings { display: grid; gap: 10px; }
-  .phead { display: grid; grid-template-columns: 1fr 1fr; font-size: 0.8rem; font-weight: 600; color: var(--text-2); }
-  .posting { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 8px; align-items: start; }
-  .amt { display: grid; grid-template-columns: auto 1fr 64px; gap: 4px; }
-  .sign { width: 36px; border: 1px solid var(--border-strong); border-radius: var(--radius-s); background: var(--surface-2); font-weight: 700; }
-  .comm { padding: 10px 6px; text-align: center; }
-  .rm { width: 36px; height: var(--tap); }
-  .kept { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; font-size: 0.8rem; margin-top: -4px; }
-  .balance { display: flex; gap: 8px; align-items: center; font-size: 0.88rem; min-height: 28px; flex-wrap: wrap; }
-  .raw-status { margin-top: 8px; font-size: 0.85rem; display: flex; }
-  .raw-status span { display: inline-flex; gap: 6px; align-items: center; }
+  .target select { min-height: 36px; padding: 4px 8px; font-size: var(--fs-s); max-width: 220px; }
+  .restored { font-size: var(--fs-s); }
+  .restored .link { display: inline; }
+  .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 12px; }
+  .note { min-height: 0; font-family: var(--font); font-size: var(--fs); line-height: 1.4; resize: vertical; }
+  .postings { border-top: 1.5px solid var(--rule); }
+  .posting { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; align-items: start; padding: 10px 0 6px; border-bottom: 1px solid var(--border); }
+  .posting.more { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; }
+  .amt { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(3.4rem, auto); gap: 4px; }
+  .amt .num { text-align: right; }
+  .sign { width: 38px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: none; }
+  .comm { width: 3.6rem; padding: 9px 4px; text-align: center; }
+  .extras { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
+  .extras .link { font-weight: 400; color: var(--text-3); min-height: 32px; }
+  .price { display: grid; grid-template-columns: auto minmax(0, 8rem); gap: 4px; }
+  .price .input, .pnote { min-height: 38px; padding: 6px 9px; font-size: var(--fs-s); }
+  .pnote { flex: 1 1 11rem; }
+  .under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
+  .why { flex: 1 1 100%; font-size: var(--fs-s); }
+  .gap { flex: 1; }
   @media (max-width: 560px) {
-    .posting { grid-template-columns: 1fr auto; }
-    .posting .amt { grid-column: 1 / 2; }
-    .posting :global(.ac) { grid-column: 1 / 2; }
-    .rm { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
-    .posting { padding-bottom: 10px; border-bottom: 1px dashed var(--border); }
+    .posting { grid-template-columns: minmax(0, 1fr); }
+    .posting.more { grid-template-columns: minmax(0, 1fr) auto; }
+    .posting > :global(.ac), .amt { grid-column: 1; }
+    .rm { grid-row: 1; grid-column: 2; }
   }
 </style>

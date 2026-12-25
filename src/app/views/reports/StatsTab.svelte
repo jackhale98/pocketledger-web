@@ -17,61 +17,67 @@
   let busiest = $state.raw<{ name: string; value: number }[]>([]);
 
   $effect(() => {
-    const rev = app.revision;
+    const engine = app.view;
     const range = f.range;
-    const words = f.words;
-    if (!rev || !app.engine) return;
-    const engine = app.engine;
+    const words = f.rawQuery;
+    if (!engine) return;
+    let on = true;
     const period = [...(range.begin ? ['-b', range.begin] : []), ...(range.end ? ['-e', range.end] : [])];
     (async () => {
       const st = await engine.raw(['stats', ...period, ...words]);
+      if (!on) return;
       text = st.code === 0 ? st.stdout.replace(/^Runtime stats.*$/m, '').trim() : st.stderr;
       summary = st.code === 0 ? decodeStats(st.stdout) : null;
       const act = await engine.raw(['balance', '--count', '-M', '--depth', '1', ...period, ...words, '-O', 'json']);
+      if (!on) return;
       if (act.code === 0) {
         const r = decodePeriodic(parseHledgerJson<HPeriodicReport>(act.stdout));
         months = r.columns.map((c, i) => ({ label: columnLabel(c.begin, c.end), n: Number(r.totals.amounts[i]?.[0]?.quantity ?? 0) }));
       }
       const acc = await engine.raw(['balance', '--count', '--flat', ...period, ...words, '-O', 'json']);
-      if (acc.code === 0) busiest = decodeBalance(parseHledgerJson<HBalanceReport>(acc.stdout)).rows.map((r) => ({ name: r.account, value: Number(r.amount[0]?.quantity ?? 0) }));
+      if (on && acc.code === 0) busiest = decodeBalance(parseHledgerJson<HBalanceReport>(acc.stdout)).rows.map((r) => ({ name: r.account, value: Number(r.amount[0]?.quantity ?? 0) }));
     })();
+    return () => (on = false);
   });
 
   const postings = $derived(months.reduce((n, m) => n + m.n, 0));
   const perMonth = $derived(summary && months.length ? (summary.transactions / months.length).toFixed(1) : '0');
 </script>
 
-<section class="tiles" aria-label="Summary">
-  <div class="tile card"><p class="label">Transactions</p><p class="big num">{summary?.transactions ?? '…'}</p></div>
-  <div class="tile card"><p class="label">Postings</p><p class="big num">{postings}</p></div>
-  <div class="tile card"><p class="label">Per month</p><p class="big num">{perMonth}</p></div>
-  <div class="tile card"><p class="label">Span</p><p class="mid num">{summary?.firstDate ?? '—'} → {summary?.lastDate ?? '—'}</p></div>
-</section>
+<table class="sums">
+  <tbody>
+    <tr><th scope="row">Transactions</th><td class="num">{summary?.transactions ?? '…'}</td></tr>
+    <tr><th scope="row">Postings</th><td class="num">{postings}</td></tr>
+    <tr><th scope="row">Transactions a month</th><td class="num">{perMonth}</td></tr>
+    <tr><th scope="row">First entry</th><td class="num">{summary?.firstDate ?? 'none'}</td></tr>
+    <tr><th scope="row">Last entry</th><td class="num">{summary?.lastDate ?? 'none'}</td></tr>
+  </tbody>
+</table>
 
-<section class="card card-pad" aria-labelledby="act-h">
-  <h2 id="act-h">Postings per month</h2>
+<section aria-labelledby="act-h">
+  <h2 id="act-h" class="rule">Postings by month</h2>
   {#if months.length}
-    <BarChart title="Postings per month" labels={months.map((m) => m.label)} series={[{ name: 'Postings', color: 'var(--chart-1)', values: months.map((m) => m.n) }]} format={(v) => `${v} postings`} />
-  {:else}<p class="muted">No activity in this period.</p>{/if}
+    <BarChart title="Postings per month" labels={months.map((m) => m.label)} series={[{ name: 'Postings', color: 'var(--text)', values: months.map((m) => m.n) }]} format={(v) => `${v} postings`} />
+  {:else}<p class="muted">Nothing in this period.</p>{/if}
 </section>
 
-<section class="card card-pad" aria-labelledby="busy-h">
-  <h2 id="busy-h">Busiest accounts</h2>
-  <RankBars items={busiest} format={(v) => `${v} postings`} max={8} onpick={(n) => router.go('account', n)} />
+<section aria-labelledby="busy-h">
+  <h2 id="busy-h" class="rule">Busiest accounts</h2>
+  <RankBars items={busiest.map((b) => ({ ...b, label: app.short(b.name) }))} format={(v) => String(v)} onpick={(n) => router.go('account', n)} />
 </section>
 
-<section class="card card-pad" aria-labelledby="hs-h">
-  <h2 id="hs-h">hledger stats</h2>
+<details>
+  <summary>As hledger prints it</summary>
   <pre>{text || '…'}</pre>
-</section>
+</details>
 
 <style>
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .tile { padding: 14px 16px; display: grid; gap: 4px; min-width: 0; }
-  .big { font-size: 1.4rem; font-weight: 750; }
-  .mid { font-size: 0.95rem; font-weight: 650; }
-  section { margin-bottom: 12px; min-width: 0; }
-  h2 { font-size: 1rem; margin-bottom: 10px; }
-  pre { margin: 0; font-family: var(--mono); font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
-  @media (min-width: 760px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .sums { width: 100%; max-width: 30rem; border-collapse: collapse; border-top: 1.5px solid var(--rule); margin-bottom: 24px; }
+  th { text-align: left; font-weight: 400; }
+  td { text-align: right; }
+  th, td { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  section { margin-bottom: 24px; min-width: 0; }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  summary { cursor: pointer; padding: 8px 0; }
+  pre { margin: 0; font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
 </style>

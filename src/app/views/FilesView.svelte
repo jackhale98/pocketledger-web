@@ -2,11 +2,15 @@
   // Vault files: browse, view with line numbers, edit as text (validated by hledger before saving).
   import type { EngineError } from '$lib/contracts/engine';
   import { makeSnapshot, isVaultFile } from '$lib/vault';
+  import { deleteFile, renameFile } from '$lib/journal/files';
+  import { isIncluded } from '$lib/journal/close';
+  import { assertVaultPath, forgetRemoved, removedFiles } from '$lib/sync';
   import { app, SaveError } from '../state/app.svelte';
   import { href, router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
-  import Icon from '../components/Icon.svelte';
+  import Sheet from '../components/Sheet.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
+  import ConflictPicker from '../components/ConflictPicker.svelte';
 
   const file = $derived(router.route.param);
   const line = $derived(Number(router.route.query.get('line') ?? 0));
@@ -17,12 +21,19 @@
   let errors = $state<EngineError[]>([]);
   let liveErrors = $state<EngineError[]>([]);
   let saving = $state(false);
+  /** The files as they were when editing began: only the difference is saved. */
+  let base: Record<string, string> = {};
+  /** Someone else changed the same lines meanwhile: both versions, to choose from. */
+  let clash = $state<{ merged: string; latest: Record<string, string> } | null>(null);
+  let settled = $state<string | null>(null);
   let newName = $state('');
 
   $effect(() => {
     void file;
     editing = false;
     errors = [];
+    clash = null;
+    renaming = false;
   });
   $effect(() => {
     if (!line || editing) return;
@@ -39,6 +50,9 @@
 
   function startEdit() {
     draft = text ?? '';
+    base = app.files;
+    clash = null;
+    errors = [];
     editing = true;
   }
   async function save() {
@@ -46,15 +60,25 @@
     errors = [];
     try {
       const eol = (text ?? '').includes('\r\n') ? '\r\n' : '\n';
-      // While the journal doesn't load at all, allow step-by-step fixes.
-      await app.commitFiles({ ...app.files, [file]: draft.replace(/\r?\n/g, eol) }, `edit ${file}`, { skipValidation: !app.revision });
+      // While hledger can't read the journal anyway, allow step-by-step fixes.
+      await app.commitFiles({ ...base, [file]: draft.replace(/\r?\n/g, eol) }, `edit ${file}`, { base, skipValidation: app.loadErrors.length > 0 });
       editing = false;
       toasts.show('Saved', { tone: 'ok' });
     } catch (e) {
-      errors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
+      const c = e instanceof SaveError ? e.conflicts.find((x) => x.path === file) : undefined;
+      if (c?.merged) clash = { merged: c.merged, latest: (e as SaveError).latest };
+      else errors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
     } finally {
       saving = false;
     }
+  }
+  /** Carry on editing from the combined text. */
+  function useSettled() {
+    if (!clash || settled == null) return;
+    draft = settled;
+    base = clash.latest;
+    clash = null;
+    void save();
   }
   function download() {
     const blob = new Blob([text ?? ''], { type: 'text/plain' });
@@ -86,6 +110,78 @@
       .filter((l) => l.trim() && !/^\s*\d*\s*\|/.test(l) && !/^[^\s]+:\d+(-\d+)?(:\d+)?:\s*$/.test(l))
       .slice(0, 2)
       .join(' ');
+  // ---- rename, delete, and files a sync removed
+  let renaming = $state(false);
+  let renameTo = $state('');
+  let deleting = $state(false);
+  const isRoot = $derived(file === app.vault?.rootFile);
+  const isJournal = (f: string) => /\.(journal|hledger|ledger|j|timeclock|timedot)$/i.test(f);
+  const entries = $derived((text ?? '').split('\n').filter((l) => /^\d/.test(l)).length);
+  const renameProblem = $derived.by(() => {
+    const to = renameTo.trim();
+    if (!to || to === file) return '';
+    if (app.files[to] != null) return 'There is already a file with this name.';
+    if (!isVaultFile(to)) return 'Keep a journal, rules or CSV ending, such as .journal.';
+    try {
+      assertVaultPath(to);
+    } catch {
+      return 'This name can\'t be used.';
+    }
+    return '';
+  });
+  async function change(next: Record<string, string>, label: string, done: string, then: () => void) {
+    const base = app.files;
+    saving = true;
+    errors = [];
+    try {
+      const { addTarget } = app.vault!;
+      await app.commitFiles(next, label, { base, skipValidation: app.loadErrors.length > 0 });
+      if (addTarget && next[addTarget] == null) await app.updateVault({ addTarget: addTarget === file && renaming ? renameTo.trim() : null });
+      toasts.show(done, { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
+      then();
+    } catch (e) {
+      errors = e instanceof SaveError ? e.errors : [{ kind: 'internal', message: (e as Error).message }];
+    } finally {
+      saving = false;
+    }
+  }
+  function rename() {
+    const to = renameTo.trim();
+    if (!to || to === file || renameProblem || !app.vault) return;
+    void change(renameFile(app.files, app.vault.rootFile, file, to), `rename ${file} to ${to}`, `Renamed to ${to}`, () => router.go('files', to));
+  }
+  function remove() {
+    const gone = file;
+    deleting = false;
+    void change(deleteFile(app.files, gone), `delete ${gone}`, `Deleted ${gone}`, () => router.go('files'));
+  }
+  type Removed = Awaited<ReturnType<typeof removedFiles>>[number];
+  let removed = $state.raw<Removed[]>([]);
+  async function loadRemoved() {
+    const store = app.getStore();
+    removed = store && app.vault && !app.isDemo ? await removedFiles(store, app.vault.id) : [];
+  }
+  $effect(() => {
+    if (!file && app.revision !== null) void loadRemoved();
+  });
+  async function restore(r: Removed) {
+    const path = app.files[r.path] == null ? r.path : r.path.replace(/(\.[^.]+)$/, ' (restored)$1');
+    const base = app.files;
+    try {
+      await app.commitFiles({ ...base, [path]: r.text }, `restore ${path}`, { base, skipValidation: app.loadErrors.length > 0 });
+      await forgetRemoved(app.getStore()!, app.vault!.id, $state.snapshot(r));
+      await loadRemoved();
+      toasts.show(`Restored ${path}`, { tone: 'ok' });
+    } catch (e) {
+      toasts.show((e as Error).message, { tone: 'error' });
+    }
+  }
+  async function forget(r: Removed) {
+    await forgetRemoved(app.getStore()!, app.vault!.id, $state.snapshot(r));
+    await loadRemoved();
+  }
+  const unread = (f: string) => isJournal(f) && !!app.vault && !isIncluded(app.files, app.vault.rootFile, f);
+  const size = (n: number) => (n < 1000 ? `${n} B` : `${Math.round(n / 1000).toLocaleString()} kB`);
   const files = $derived(Object.keys(app.files).sort());
   let uploadDir = $state('');
   async function uploadFiles(e: Event) {
@@ -93,7 +189,8 @@
     const list = [...(input.files ?? [])];
     input.value = '';
     const dir = uploadDir.trim().replace(/^\/+|\/+$/g, '');
-    const next = { ...app.files };
+    const base = app.files;
+    const next = { ...base };
     const added: string[] = [];
     for (const f of list) {
       const path = (dir ? dir + '/' : '') + f.name;
@@ -106,7 +203,7 @@
       return;
     }
     try {
-      await app.commitFiles(next, `upload ${added.join(', ')}`, { skipValidation: !app.revision });
+      await app.commitFiles(next, `upload ${added.join(', ')}`, { base, skipValidation: app.loadErrors.length > 0 });
       toasts.show(`Added ${added.join(', ')}`, { tone: 'ok' });
     } catch (err) {
       toasts.show((err as Error).message, { tone: 'error' });
@@ -115,55 +212,85 @@
 </script>
 
 {#if !file}
-  <ul class="card list">
+  <ul class="list">
     {#each files as f (f)}
       <li>
         <a href={href('files', f)}>
-          <Icon name={f.endsWith('.csv') ? 'list' : f.endsWith('.rules') ? 'filter' : 'file'} size={18} />
-          <span class="mono">{f}</span>
-          {#if f === app.vault?.rootFile}<span class="badge ok">root</span>{/if}
-          <span class="muted size">{(app.files[f]?.length ?? 0).toLocaleString()} chars</span>
+          <span class="name">{f}{#if f === app.vault?.rootFile}<small class="muted">main journal</small>{:else if unread(f)}<small><mark>not read by hledger</mark></small>{/if}</span>
+          <span class="muted size num">{size(app.files[f]?.length ?? 0)}</span>
         </a>
       </li>
     {/each}
   </ul>
-  <form class="new" onsubmit={(e) => { e.preventDefault(); void create(); }}>
-    <label class="sr-only" for="new-file">New file name</label>
-    <input id="new-file" class="input mono" placeholder="2027.journal" bind:value={newName} disabled={app.readOnly} />
-    <button class="btn" type="submit" disabled={!newName.trim() || app.readOnly}><Icon name="plus" size={18} /> New file</button>
-  </form>
-  <div class="new up">
-    <label class="sr-only" for="up-dir">Folder for uploaded files</label>
-    <input id="up-dir" class="input mono" placeholder="folder (optional), e.g. 2025" bind:value={uploadDir} autocapitalize="off" disabled={app.readOnly} />
-    <label class="btn"><Icon name="upload" size={18} /> Upload files<input class="sr-only" type="file" multiple onchange={uploadFiles} disabled={app.readOnly} /></label>
-  </div>
-  <p class="muted note">New files are only read by hledger once the root journal includes them (for example <code>include 2027.journal</code>).</p>
+  {#if files.some(unread)}<p class="muted note">hledger reads the main journal and the files it includes. Add a line such as <code>include {files.find(unread)}</code> to the main journal to have one read.</p>{/if}
+
+  {#if removed.length}
+    <section aria-labelledby="rm-h">
+      <h2 id="rm-h" class="rule">Removed by a sync</h2>
+      <p class="muted note">These were deleted on another device or in the connected folder. Copies are kept here.</p>
+      <ul class="list plain">
+        {#each removed as r (r.path + r.at)}
+          <li class="gone"><span class="name">{r.path}<small class="muted">{new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span>
+            <button class="link" type="button" onclick={() => restore(r)} disabled={app.readOnly}>Restore</button>
+            <button class="link" type="button" onclick={() => forget(r)} aria-label="Delete the copy of {r.path}">Delete copy</button></li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  <section aria-labelledby="add-h">
+    <h2 id="add-h" class="rule">Add files</h2>
+    <form class="new" onsubmit={(e) => { e.preventDefault(); void create(); }}>
+      <label class="field"><span>New file</span><input class="input mono" placeholder="2027.journal" bind:value={newName} autocapitalize="off" autocomplete="off" disabled={app.readOnly} /></label>
+      <button class="btn" type="submit" disabled={!newName.trim() || app.readOnly}>Create</button>
+    </form>
+    <div class="new">
+      <label class="field"><span>Upload into folder (optional)</span><input class="input mono" placeholder="2025" bind:value={uploadDir} autocapitalize="off" autocomplete="off" disabled={app.readOnly} /></label>
+      <label class="btn">Upload<input class="sr-only" type="file" multiple onchange={uploadFiles} disabled={app.readOnly} /></label>
+    </div>
+  </section>
 {:else if text == null}
-  <p class="muted">No file named {file}. <a href={href('files')}>All files</a></p>
+  <p class="muted">There is no file named {file}. <a href={href('files')}>All files</a></p>
 {:else}
   <div class="bar">
-    <a class="btn small ghost" href={href('files')}><Icon name="chevron-left" size={16} /> Files</a>
     <h2 class="mono">{file}</h2>
-    <span style="flex:1"></span>
-    <button class="btn small" type="button" onclick={download}><Icon name="download" size={16} /> Download</button>
     {#if editing}
       <button class="btn small" type="button" onclick={() => (editing = false)}>Cancel</button>
-      <button class="btn small primary" type="button" onclick={save} disabled={saving || liveErrors.length > 0}>{saving ? 'Saving…' : 'Save'}</button>
+      <button class="btn small primary" type="button" onclick={save} disabled={saving || !!clash || (liveErrors.length > 0 && !app.loadErrors.length)}>{saving ? 'Saving…' : 'Save'}</button>
     {:else}
-      <button class="btn small primary" type="button" onclick={startEdit} disabled={app.readOnly}><Icon name="edit" size={16} /> Edit</button>
+      <button class="link" type="button" onclick={download}>Download</button>
+      {#if !isRoot && !app.readOnly}
+        <button class="link" type="button" aria-expanded={renaming} onclick={() => { renaming = !renaming; renameTo = file; }}>Rename</button>
+        <button class="link" type="button" onclick={() => (deleting = true)}>Delete</button>
+      {/if}
+      <button class="btn small primary" type="button" onclick={startEdit} disabled={app.readOnly}>Edit</button>
     {/if}
   </div>
+  {#if renaming && !editing}
+    <form class="new" onsubmit={(e) => { e.preventDefault(); rename(); }}>
+      <label class="field"><span>New name</span><input class="input mono" bind:value={renameTo} autocapitalize="off" autocomplete="off" spellcheck="false" aria-invalid={!!renameProblem} aria-describedby="rn-p" /></label>
+      <button class="btn" type="button" onclick={() => (renaming = false)}>Cancel</button>
+      <button class="btn primary" type="submit" disabled={saving || !renameTo.trim() || renameTo.trim() === file || !!renameProblem}>Rename</button>
+    </form>
+    <p id="rn-p" class="note">{#if renameProblem}<span class="neg">{renameProblem}</span>{:else}<span class="muted">Include lines that name this file are updated too.</span>{/if}</p>
+  {/if}
   {#if errors.length}<ErrorPanel title="hledger rejected this change; nothing was saved" {errors} compact />{/if}
-  {#if editing}
+  {#if editing && clash}
+    <section class="clash" aria-label="Changed in two places">
+      <p><strong>This part was changed elsewhere while you were editing.</strong> Nothing has been saved or lost: choose what to keep.</p>
+      <ConflictPicker merged={clash.merged} mine="Your edit" theirs="The latest version" onresult={(t) => (settled = t)} />
+      <button class="btn primary" type="button" disabled={settled == null} onclick={useSettled}>Save</button>
+    </section>
+  {:else if editing}
     <label class="sr-only" for="file-edit">Contents of {file}</label>
     <textarea id="file-edit" class="input editor" bind:value={draft} spellcheck="false" autocapitalize="off"></textarea>
     <p class="live" role="status">
-      {#if liveErrors.length}<span class="neg"><Icon name="alert" size={16} /> {summary(liveErrors[0]!.message)}{liveErrors[0]?.line ? ` (${liveErrors[0].file ?? ''} line ${liveErrors[0].line})` : ''}</span>
-      {:else}<span class="pos"><Icon name="check" size={16} /> hledger reads this</span>{/if}
+      {#if liveErrors.length}<span class="neg">{summary(liveErrors[0]!.message)}{liveErrors[0]?.line ? ` (${liveErrors[0].file ?? ''} line ${liveErrors[0].line})` : ''}</span>
+      {:else}<span class="muted">hledger can read this.</span>{/if}
     </p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="card code" role="region" aria-label="Contents of {file}" tabindex="0">
+    <div class="code" role="region" aria-label="Contents of {file}" tabindex="0">
       <table>
         <tbody>
           {#each lines as l, i (i)}
@@ -175,23 +302,40 @@
   {/if}
 {/if}
 
+<Sheet bind:open={deleting} title="Delete {file}?">
+  <p>{#if entries}It holds {entries} {entries === 1 ? 'entry' : 'entries'}, which will leave your balances and reports.{:else}It holds no transactions.{/if} {#if app.vault?.provider !== 'local' && !app.isDemo}It is deleted from the connected storage too.{/if} You can undo this right after.</p>
+  {#snippet footer()}
+    <button class="btn" type="button" onclick={() => (deleting = false)}>Cancel</button>
+    <button class="btn danger" type="button" onclick={remove}>Delete file</button>
+  {/snippet}
+</Sheet>
+
 <style>
-  .list { list-style: none; margin: 0 0 12px; padding: 0; overflow: hidden; }
-  li + li { border-top: 1px solid var(--border); }
-  li a { display: flex; gap: 10px; align-items: center; padding: 12px 16px; color: var(--text); text-decoration: none; }
-  li a:hover { background: var(--surface-2); }
-  .size { margin-left: auto; font-size: 0.78rem; }
-  .new { display: flex; gap: 8px; }
-  .new.up { margin-top: 8px; }
-  .note { font-size: 0.8rem; margin-top: 8px; }
-  .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-  .bar h2 { font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; }
-  .code { overflow: auto; max-height: calc(100dvh - 220px); }
-  table { border-collapse: collapse; font-family: var(--mono); font-size: 0.8rem; line-height: 1.55; width: 100%; }
-  .ln { color: var(--text-3); text-align: right; padding: 0 10px; user-select: none; position: sticky; left: 0; background: var(--surface-2); width: 1%; }
-  .tx { white-space: pre; padding: 0 12px; }
-  tr.hl td { background: var(--warn-soft); }
-  .editor { min-height: calc(100dvh - 260px); font-size: 0.85rem; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
-  .live { font-size: 0.85rem; margin-top: 8px; }
-  .live span { display: inline-flex; gap: 6px; align-items: center; }
+  .clash { display: grid; gap: 14px; padding: 14px 0; justify-items: start; }
+  .clash :global(.spots) { width: 100%; }
+  .list { list-style: none; margin: 0 0 8px; padding: 0; border-top: 1.5px solid var(--rule); }
+  .list.plain { border-top: 1px solid var(--border); }
+  li { border-bottom: 1px solid var(--border); }
+  li a { display: flex; gap: 12px; align-items: baseline; padding: 11px 0; text-decoration: none; }
+  li a:hover .name { text-decoration: underline; }
+  .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .name small { display: block; font-size: var(--fs-xs); }
+  .gone { display: flex; gap: 16px; align-items: center; padding: 8px 0; }
+  .size { font-size: var(--fs-xs); }
+  section { margin-top: 20px; }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .new { display: flex; gap: 10px; align-items: flex-end; max-width: 32rem; margin-bottom: 12px; }
+  .new .field { flex: 1; }
+  .new .btn { cursor: pointer; }
+  .new .btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .note { font-size: var(--fs-s); margin-bottom: 8px; }
+  .bar { display: flex; align-items: center; gap: 4px 18px; margin: 2px 0 10px; flex-wrap: wrap; }
+  .bar h2 { flex: 1 1 12rem; font-size: var(--fs-s); overflow-wrap: anywhere; }
+  .code { overflow: auto; max-height: calc(100dvh - 200px); border-top: 1.5px solid var(--rule); border-bottom: 1px solid var(--border); }
+  table { border-collapse: collapse; font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.6; width: 100%; }
+  .ln { color: var(--text-3); text-align: right; padding: 0 10px 0 0; user-select: none; position: sticky; left: 0; background: var(--bg); width: 1%; }
+  .tx { white-space: pre; padding: 0 12px 0 4px; }
+  tr.hl td { background: var(--hi); color: var(--hi-text); }
+  .editor { min-height: calc(100dvh - 260px); white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+  .live { font-size: var(--fs-s); margin-top: 8px; }
 </style>

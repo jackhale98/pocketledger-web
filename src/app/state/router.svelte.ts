@@ -1,4 +1,6 @@
 // Tiny hash router: #/view/param?query. Works on static hosting (GitHub Pages).
+import { openPage } from './history';
+
 export type Route = { view: string; param: string; query: URLSearchParams };
 
 function parse(): Route {
@@ -15,7 +17,7 @@ class Router {
   }
   go(view: string, param = '', query?: Record<string, string>) {
     const qs = query ? new URLSearchParams(query).toString() : '';
-    location.hash = `#/${view}${param ? '/' + encodeURIComponent(param).replace(/%3A/gi, ':') : ''}${qs ? '?' + qs : ''}`;
+    openPage(`#/${view}${param ? '/' + encodeURIComponent(param).replace(/%3A/gi, ':') : ''}${qs ? '?' + qs : ''}`);
   }
   back(fallback = 'transactions') {
     if (history.length > 1) history.back();

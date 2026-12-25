@@ -7,16 +7,16 @@
   import Money from '../components/Money.svelte';
   import Icon from '../components/Icon.svelte';
   import ValueIn from '../components/ValueIn.svelte';
+  import BookSelect from '../components/BookSelect.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
-  import RenameAccount from '../components/RenameAccount.svelte';
   import { accountsView } from '../state/accounts.svelte';
 
   const FILTERS: { id: string; label: string; types: AccountType[] }[] = [
     { id: 'all', label: 'All', types: [] },
     { id: 'A', label: 'Assets', types: ['A', 'C'] },
     { id: 'L', label: 'Liabilities', types: ['L'] },
-    { id: 'E', label: 'Equity', types: ['E'] },
-    { id: 'R', label: 'Income', types: ['R'] },
+    { id: 'E', label: 'Equity', types: ['E', 'V', 'U', 'M'] },
+    { id: 'R', label: 'Income', types: ['R', 'G'] },
     { id: 'X', label: 'Expenses', types: ['X'] },
   ];
   const v = accountsView;
@@ -25,20 +25,25 @@
   let attempt = $state(0);
 
   $effect(() => {
-    const rev = app.revision;
+    const engine = app.view;
     const val = valuationOpts();
     const f = FILTERS.find((x) => x.id === v.filter)!;
     const empty = v.showZero;
     void attempt;
-    if (!rev || !app.engine) return;
+    if (!engine) return;
+    let on = true;
     const query = f.types.length ? [`type:${f.types.join('')}`] : [];
-    app.engine
+    engine
       .balance({ tree: true, query, ...val, ...(empty ? { empty: true } : {}) })
       .then((r) => {
+        if (!on) return;
         report = r;
         error = null;
       })
-      .catch((e) => (error = e));
+      .catch((e) => {
+        if (on) error = e;
+      });
+    return () => (on = false);
   });
 
   const parents = $derived.by(() => {
@@ -64,7 +69,8 @@
       .filter((r) => ![...collapsed].some((c) => r.account.startsWith(c + ':')))
       .map((r) => ({ ...r, parent: parents.has(r.account) }));
   });
-  const typeOf = $derived(new Map(app.accounts.map((a) => [a.name, a.type])));
+  /** A grand total means something for one kind of account, or everything at zero; "All" adds unlike things. */
+  const showTotal = $derived(v.filter !== 'all' && !v.search.trim());
 
   function toggle(a: string) {
     const next = new Set(collapsed);
@@ -72,37 +78,32 @@
     else next.add(a);
     v.collapsed = next;
   }
-  let renaming = $state('');
-  let renameOpen = $state(false);
-  function rename(a: string) {
-    renaming = a;
-    renameOpen = true;
-  }
-  const TYPE_LABEL: Record<string, string> = { A: 'Asset', C: 'Cash', L: 'Liability', E: 'Equity', R: 'Revenue', X: 'Expense', V: 'Conversion' };
+  let more = $state(false);
 </script>
 
-<div class="bar">
-  <div class="chips" role="group" aria-label="Account type">
-    {#each FILTERS as f (f.id)}
-      <button class="chip" type="button" aria-pressed={v.filter === f.id} onclick={() => (v.filter = f.id)}>{f.label}</button>
-    {/each}
-  </div>
-  <ValueIn />
+<div class="controls">
+  {#each FILTERS as f (f.id)}
+    <button class="chip" type="button" aria-pressed={v.filter === f.id} onclick={() => (v.filter = f.id)}>{f.label}</button>
+  {/each}
 </div>
-<div class="bar tools">
-  <div class="search">
-    <Icon name="search" size={16} />
-    <label class="sr-only" for="acct-search">Search accounts</label>
-    <input id="acct-search" type="search" placeholder="Search accounts" bind:value={v.search} autocomplete="off" autocapitalize="off" spellcheck="false" />
-  </div>
-  <button class="btn small ghost" type="button" onclick={() => (v.collapsed = new Set())}>Expand all</button>
-  <button class="btn small ghost" type="button" onclick={() => (v.collapsed = new Set(parents))}>Collapse all</button>
-  <label class="zero"><input type="checkbox" bind:checked={v.showZero} /> Show zero</label>
+<div class="controls">
+  <label class="sr-only" for="acct-search">Find an account</label>
+  <input id="acct-search" class="input find" type="search" placeholder="Find an account" bind:value={v.search} autocomplete="off" autocapitalize="off" spellcheck="false" />
+  <button class="chip" type="button" aria-expanded={more} onclick={() => (more = !more)}>Options</button>
+  <BookSelect />
 </div>
+{#if more}
+  <div class="controls options">
+    <ValueIn />
+    <label class="check"><input type="checkbox" bind:checked={v.showZero} /> Show empty accounts</label>
+    <button class="link" type="button" onclick={() => (v.collapsed = new Set())}>Open all</button>
+    <button class="link" type="button" onclick={() => (v.collapsed = new Set(parents))}>Close all</button>
+  </div>
+{/if}
 
 {#if error}
-  <ErrorPanel title="hledger couldn't produce balances" errors={error.errors} />
-  <button class="btn small" type="button" onclick={() => { error = null; attempt++; }}><Icon name="refresh" size={16} /> Retry</button>
+  <ErrorPanel title="hledger couldn't produce balances" errors={error.errors ?? [{ kind: 'internal', message: String(error) }]} />
+  <button class="btn small" type="button" onclick={() => { error = null; attempt++; }}>Try again</button>
 {:else if !report}
   <div class="card">{#each Array(6) as _, i (i)}<div class="sk"><div class="skeleton" style="width:40%;height:14px"></div></div>{/each}</div>
 {:else if report.rows.length === 0}
@@ -118,45 +119,30 @@
             </button>
           {:else}<span class="twist"></span>{/if}
           <a href={href('account', r.account)} class:top={r.indent === 0}>{r.displayName}</a>
-          {#if r.indent === 0 && typeOf.get(r.account)}<span class="badge">{TYPE_LABEL[typeOf.get(r.account)!]}</span>{/if}
         </span>
         <span role="gridcell" class="val" class:top={r.indent === 0}><Money value={r.amount} /></span>
-        <span role="gridcell" class="act">
-          <button class="icon-btn ren" type="button" onclick={() => rename(r.account)} disabled={app.readOnly} aria-label="Rename {r.account}" title="Rename"><Icon name="edit" size={16} /></button>
-        </span>
       </div>
     {/each}
-    <div class="node total" role="row">
+    {#if showTotal}<div class="node sum" role="row">
       <span role="gridcell" class="name"><span class="twist"></span>Total</span>
       <span role="gridcell" class="val"><Money value={report.total} /></span>
-      <span role="gridcell" class="act"></span>
-    </div>
+    </div>{/if}
   </div>
 {/if}
-{#if renaming}<RenameAccount bind:open={renameOpen} account={renaming} />{/if}
 
 <style>
-  .bar { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; }
-  .tools { justify-content: flex-start; }
-  .search { flex: 1 1 180px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface); color: var(--text-3); }
-  .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--text); }
-  .zero { display: inline-flex; gap: 6px; align-items: center; font-size: 0.85rem; color: var(--text-2); font-weight: 600; }
-  .zero input { accent-color: var(--accent); }
-  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
-  .tree { overflow: hidden; }
-  .node { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 4px 16px 4px calc(8px + var(--indent, 0) * 18px); }
-  .node + .node { border-top: 1px solid var(--border); }
-  .name { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .name a { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 0; }
-  .name a:hover { color: var(--accent); text-decoration: underline; }
-  .name a.top { font-weight: 650; }
-  .name .badge { margin-left: 6px; }
-  .twist { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border: 0; background: none; color: var(--text-3); border-radius: 6px; }
-  button.twist:hover { background: var(--surface-2); }
-  .val { font-weight: 520; margin-left: auto; }
-  .act { flex: none; width: 32px; margin-right: -8px; }
-  .ren { width: 32px; height: 32px; color: var(--text-3); }
-  .val.top { font-weight: 700; }
-  .total { background: var(--surface-2); font-weight: 700; }
-  .sk { padding: 18px 16px; border-bottom: 1px solid var(--border); }
+  .controls { display: flex; flex-wrap: wrap; gap: 0 clamp(10px, 2.6vw, 20px); align-items: center; }
+  .controls + .controls { padding: 4px 0 8px; }
+  .options { gap: 6px 20px; }
+  .find { flex: 1 1 9rem; max-width: 20rem; min-height: 40px; padding: 6px 10px; }
+  .check { display: inline-flex; gap: 8px; align-items: center; font-size: var(--fs-s); min-height: 40px; }
+  .node { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; padding: 3px 0 3px calc(var(--indent, 0) * 16px); border-bottom: 1px solid var(--border); }
+  .name { display: flex; align-items: flex-start; min-width: 0; flex: 1; margin-left: -6px; }
+  .name a { text-decoration: none; overflow-wrap: anywhere; padding: 9px 0; }
+  .name a:hover { text-decoration: underline; }
+  .top { font-weight: 600; }
+  .twist { width: 28px; height: 40px; flex: none; display: grid; place-items: center; border: 0; background: none; color: var(--text-3); }
+  .val { padding: 9px 0; }
+  .sum { font-weight: 600; border-top: 1px solid var(--rule); border-bottom: 3px double var(--rule); margin-top: -1px; }
+  .sk { padding: 18px 0; border-bottom: 1px solid var(--border); }
 </style>

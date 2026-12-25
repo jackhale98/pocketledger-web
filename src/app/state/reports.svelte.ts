@@ -1,15 +1,14 @@
 // Filters shared by every Reports tab (PocketLedger applies one query to all reports).
 import type { Interval, QueryOpts } from '$lib/contracts/engine';
-import { splitQuery } from '$lib/engine/args';
+import { allOf, splitQuery } from '$lib/engine/args';
 import { presetRange, type PresetId } from '../lib/periods';
 import { valuationOpts } from './settings.svelte';
 import { app } from './app.svelte';
 
-export type ReportTab = 'overview' | 'table' | 'account' | 'investments' | 'forecast' | 'prices' | 'stats';
+export type ReportPage = 'overview' | 'table' | 'account' | 'investments' | 'forecast' | 'prices' | 'stats';
 const KEY = 'pl:report-filters';
 
 interface Saved {
-  tab: ReportTab;
   preset: PresetId;
   begin: string;
   end: string;
@@ -30,7 +29,6 @@ function load(): Partial<Saved> {
 const DAY = 86400000;
 
 class ReportFilters {
-  tab = $state<ReportTab>('overview');
   preset = $state<PresetId>('last-12');
   /** Custom range (preset === 'custom'): begin inclusive, end exclusive. */
   begin = $state('');
@@ -46,8 +44,8 @@ class ReportFilters {
 
   save() {
     try {
-      const { tab, preset, begin, end, query, interval, forecast, account } = this;
-      sessionStorage.setItem(KEY, JSON.stringify({ tab, preset, begin, end, query, interval, forecast, account }));
+      const { preset, begin, end, query, interval, forecast, account } = this;
+      sessionStorage.setItem(KEY, JSON.stringify({ preset, begin, end, query, interval, forecast, account }));
     } catch {
       /* ignore */
     }
@@ -74,13 +72,18 @@ class ReportFilters {
     return days <= 45 ? 'daily' : days <= 120 ? 'weekly' : 'monthly';
   }
 
-  /** Common QueryOpts for a report: period, filter query, forecast, valuation (an explicit `valueIn` means market value in it). */
+  /** The filter and the chosen books as plain hledger arguments, for commands run as text. */
+  get rawQuery(): string[] {
+    return allOf([this.words, app.bookFilter]);
+  }
+
+  /** Common QueryOpts for a report: period, filter (narrows whatever the report asks for), forecast, valuation (an explicit `valueIn` means market value in it). */
   opts(extra: QueryOpts = {}, withInterval = false): QueryOpts {
     const val = extra.valueIn || extra.valuation ? {} : valuationOpts();
     return {
       ...extra,
       period: { ...this.range, ...(withInterval ? { interval: this.chartInterval } : {}), ...extra.period },
-      query: [...(extra.query ?? []), ...this.words],
+      filters: [...(extra.filters ?? []), this.words],
       ...(this.forecast ? { forecast: true } : {}),
       ...val,
     };
