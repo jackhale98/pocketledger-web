@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | hledger 1.52.4's command line as a wasm32-wasi reactor module.
+-- | hledger 2.0.2's command line as a wasm32-wasi reactor module.
 --
 -- JSFFI exports (synchronous; each returns its value directly):
 --
@@ -11,15 +11,15 @@
 --       native `hledger` executable would print and its exit status.
 --   hledgerInvalidate(): void
 --       Drop every cached journal. Call after changing files in the WASI fs.
---   hledgerVersion(): string        -- "1.52.4"
+--   hledgerVersion(): string        -- "2.0.2"
 --
 -- The command line is processed by hledger's own code ('CliMain' is a marked
 -- copy of Hledger.Cli.main): config file, option parsing with hledger's
 -- cmdargs modes, findBuiltinCommand dispatch, journalTransform, and the
 -- command's own output. The one difference is where the journal comes from:
 -- a parsed journal is kept in memory, keyed by the input files plus every
--- input option (hledger's InputOpts: --forecast, --auto, -I, --strict,
--- --rules, --alias, --infer-*, -c styles, today's date...), and reused until
+-- input option (hledger's InputOpts: --forecast, --auto, -I, --ignore-lots,
+-- --strict, --rules, --alias, --infer-*, -c styles, today's date...), and reused until
 -- the key changes or hledgerInvalidate is called. This mirrors what
 -- hledger's own `run`/`repl` commands do (Hledger.Cli.Commands.Run.
 -- withJournalCached), but over all the files together as withJournal reads
@@ -39,6 +39,7 @@ import qualified Data.ByteString.Unsafe as BU
 import Data.IORef
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8)
@@ -47,6 +48,7 @@ import GHC.IO.Encoding (setFileSystemEncoding, setForeignEncoding, setLocaleEnco
 import GHC.Wasm.Prim (JSString (..), fromJSString, toJSString)
 import System.Environment (lookupEnv, setEnv, withArgs, withProgName)
 import System.Exit (ExitCode (..))
+import System.FilePath (takeDirectory)
 import System.IO (hPutStrLn, stderr, utf8)
 import System.IO.Unsafe (unsafePerformIO)
 
@@ -152,18 +154,19 @@ cacheLimit = 8
 --
 -- hledger's journalFinalise also looks at the *process* arguments (via the
 -- progArgs CAF, which in a long-lived instance is evaluated once and frozen;
--- see 'ensureInit') for two parse-time checks: "check ... assertions" forces
--- assertion checking even with -I, and "check ... ordereddates" checks dates
--- before balancing. Both are reproduced here from this call's arguments.
+-- see 'ensureInit') for three parse-time checks: "check ... assertions" forces
+-- assertion checking even with -I, "check ... lots" forces lot checking even
+-- with -I or --ignore-lots, and "check ... ordereddates" checks dates before
+-- balancing. All are reproduced here from this call's arguments.
 cachedWithJournal :: [String] -> CliOpts -> (Journal -> IO a) -> IO a
 cachedWithJournal args opts cmd = do
-  paths <- NE.toList <$> journalFilePathFromOpts opts
+  paths <- journalFilePathFromOpts opts
   let checking name = "check" `elem` args && name `elem` args
-      iopts0 = inputopts_ opts
-      iopts
-        | checking "assertions" = setIgnoreAssertions False iopts0
-        | otherwise = iopts0
-  ej <- readJournalFilesCached iopts paths
+      iopts =
+        (if checking "assertions" then setIgnoreAssertions False else id)
+          . (if checking "lots" then \io -> io {ignore_lots_ = False} else id)
+          $ (inputopts_ opts) {_journaldir = Just (takeDirectory (NE.head paths))}
+  ej <- readJournalFilesCached iopts (NE.toList paths)
   j <- case ej of
     Right j
       | checking "ordereddates", Left e <- checkOrderedDatesUnbalanced j -> error' e
@@ -171,13 +174,32 @@ cachedWithJournal args opts cmd = do
     Left e
       | checking "ordereddates" -> do
           -- natively the date-order check runs before transaction balancing,
-          -- so its error wins over a balance assertion failure
-          ej' <- readJournalFilesCached (setIgnoreAssertions True iopts) paths
+          -- so its error wins over a lot, balance assertion or strict check failure
+          ej' <- readJournalFilesCached (setIgnoreAssertions True iopts) {ignore_lots_ = True, strict_ = False} (NE.toList paths)
           case ej' of
             Right j' | Left oe <- checkOrderedDatesUnbalanced j' -> error' oe
             _ -> error' e
       | otherwise -> error' e
-  cmd (journalTransform opts j)
+  let j' = journalTransform opts j
+  warnUnknownValuationCommodity opts j'
+  cmd j'
+
+-- | A copy of hledger's maybeWarnUnknownValuationCommodity (private to
+-- Hledger.Cli.Utils, called by its withJournal): warn on stderr if -X/--value
+-- asks for a commodity to which nothing can be converted.
+warnUnknownValuationCommodity :: CliOpts -> Journal -> IO ()
+warnUnknownValuationCommodity opts j =
+  case valuationTypeValuationCommodity =<< value_ (_rsReportOpts $ reportspec_ opts) of
+    Just c
+      | c `S.notMember` journalCommoditiesFromPriceDirectives j
+      , c `S.notMember` journalCommoditiesFromTransactions j
+      , c `notElem` concatMap commodityAliases (jdeclaredcommodities j) ->
+          warnIO $ "no conversion prices to \"" <> T.unpack c <> "\" can be found." <> suggestion c
+    _ -> return ()
+  where
+    suggestion c = case [s | s <- S.toList (journalCommodities j), s /= c, toCurrencyCode s == toCurrencyCode c] of
+      (s:_) -> " Did you mean \"" <> T.unpack s <> "\" ?"
+      []    -> ""
 
 -- | journalCheckOrdereddates as journalFinalise runs it: before transaction
 -- balancing, so its error excerpt shows postings as written (no inferred

@@ -5,7 +5,7 @@
 // As a module:
 //   import { createReactor } from './drive-reactor.mjs';
 //   const r = await createReactor({ vault: 'tests/fixtures' });
-//   r.run(['-f', '/vault/example.hledger', 'bs', '-O', 'json'])
+//   r.run(['-f', '/vault/basic.journal', 'bs', '-O', 'json'])
 //     // -> { code, stdout, stderr }
 //   r.invalidate(); r.version(); r.memoryBytes(); r.writeFile('/vault/x', bytes)
 //

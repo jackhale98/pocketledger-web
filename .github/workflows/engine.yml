@@ -1,17 +1,20 @@
-# Build the hledger reactor module (engine Option B) and publish it.
+# Build hledger for WebAssembly and publish it: the reactor module the app runs
+# (engine Option B) with its JSFFI glue, and the hledger executable it falls back
+# to (Option A), all from the same hledger sources.
 #
 # Manual run: Actions -> engine -> Run workflow. Leave "release" empty for a
-# build artifact only, or give a tag (e.g. engine-v1.52.4) to also publish a
-# GitHub release with the module and its JSFFI glue as assets.
-# Tag push engine-vX.Y.Z does the same. Then pin the printed sha256 values and
-# the asset URLs in engine/wasm.lock (reactor_*).
+# build artifact only, or give a tag (e.g. engine-v2.0.2) to also publish a
+# GitHub release with the three files as assets.
+# Tag push engine-vX.Y.Z does the same. Then pin the sha256 values and sizes from
+# the run summary in engine/wasm.lock (they can differ from a local build's by a
+# few bytes, so the release is what gets pinned).
 name: engine
 
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: 'Release tag to publish (e.g. engine-v1.52.4); empty = artifact only'
+        description: 'Release tag to publish (e.g. engine-v2.0.2); empty = artifact only'
         required: false
         default: ''
   push:
@@ -38,7 +41,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Host tools for ghc-wasm-meta's setup.sh
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd jq
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd jq unzip
 
       # The toolchain is ~2 GB and only changes with GHC_WASM_META_REF.
       - name: Cache toolchain
@@ -66,30 +69,33 @@ jobs:
         with:
           node-version: 22
 
-      - name: Smoke test (bs -O json through the reactor)
+      # Both modules must reproduce the output native hledger gave for tests/golden.
+      - name: Test both modules
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          node engine/scripts/drive-reactor.mjs -- -f /vault/example.hledger bs -O json > /tmp/bs.json
-          node -e "JSON.parse(require('fs').readFileSync('/tmp/bs.json','utf8')); console.log('bs -O json ok')"
+          ENGINE_ALLOW_UNPINNED=1 sh engine/scripts/fetch.sh
+          npx vitest run tests/golden tests/unit/engine.test.ts tests/unit/engine.restrictions.test.ts
+          ENGINE=reactor npx vitest run tests/golden tests/unit/engine.test.ts tests/unit/engine.restrictions.test.ts
 
       - uses: actions/upload-artifact@v4
         with:
-          name: hledger-reactor
+          name: hledger-wasm
           path: |
             engine/artifacts/hledger-reactor.wasm
             engine/artifacts/hledger-reactor.jsffi.mjs
+            engine/artifacts/hledger.wasm
           if-no-files-found: error
 
       - name: Checksums
         run: |
+          cd engine/artifacts
           {
-            echo '### hledger reactor engine'
+            echo '### hledger WebAssembly engine'
             echo '```'
-            sha256sum engine/artifacts/hledger-reactor.wasm engine/artifacts/hledger-reactor.jsffi.mjs
-            wc -c engine/artifacts/hledger-reactor.wasm
+            sha256sum hledger-reactor.wasm hledger-reactor.jsffi.mjs hledger.wasm
+            wc -c hledger-reactor.wasm hledger-reactor.jsffi.mjs hledger.wasm
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          sha256sum engine/artifacts/hledger-reactor.wasm engine/artifacts/hledger-reactor.jsffi.mjs
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/engine-v') || inputs.release != ''
@@ -98,8 +104,15 @@ jobs:
           tag_name: ${{ inputs.release || github.ref_name }}
           target_commitish: ${{ github.sha }}
           name: ${{ inputs.release || github.ref_name }}
-          body: hledger 1.52.4 compiled to wasm32-wasi as a reactor module (PocketLedger engine, Option B). Pin the sha256 values from the run summary in engine/wasm.lock.
+          body: |
+            Unmodified hledger 2.0.2 (tag hledger-2.0.2, commit 0e791eb695be0662f89690798fc5c2c6c8d94c7a) compiled to wasm32-wasi, for PocketLedger.
+
+            - `hledger-reactor.wasm` and `hledger-reactor.jsffi.mjs`: reactor module, parses a journal once and answers many reports.
+            - `hledger.wasm`: the plain hledger executable, used when the reactor can't start.
+
+            Pin the sha256 values from the run summary in engine/wasm.lock.
           files: |
             engine/artifacts/hledger-reactor.wasm
             engine/artifacts/hledger-reactor.jsffi.mjs
+            engine/artifacts/hledger.wasm
           fail_on_unmatched_files: true
