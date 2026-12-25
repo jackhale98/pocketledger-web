@@ -1,6 +1,6 @@
 // The figures, on small journals where the right answer is known by hand (and from hledger).
 import { expect, test } from '@playwright/test';
-import { add, fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, settled, source } from './helpers';
+import { add, fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, search, settled, source } from './helpers';
 
 const REC = [
   '2026-01-01 * Opening\n    assets:checking   $1000\n    equity:opening\n',
@@ -115,6 +115,76 @@ test('reconcile: choose the account, leave and come back, and be told what is mi
   const form = page.getByRole('dialog', { name: 'New transaction' });
   await expect(form.getByRole('combobox', { name: 'Account 2' })).toHaveValue('assets:checking');
   await expect(form.getByRole('textbox', { name: 'Amount 2' })).toHaveValue('-10');
+});
+
+test('the Pending filter finds every entry the list calls pending', async ({ page }) => {
+  const pick = async (label: string) => {
+    if (!(await page.getByLabel('Status').isVisible())) await page.getByRole('button', { name: /^Filter/ }).click();
+    await page.getByLabel('Status').selectOption({ label });
+  };
+  // In the demo: ticking and unticking a line leaves the mark on the card's side only.
+  await openDemo(page);
+  const pending = rows(page).filter({ hasText: 'Pending' });
+  await expect(pending).toHaveCount(1);
+  await pending.click();
+  const line = page.getByRole('dialog').getByRole('checkbox', { name: /^Cleared: expenses:/ });
+  await line.click();
+  await expect(line).toBeChecked();
+  await line.click();
+  await expect(line).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(pending).toHaveCount(1);
+  await pick('Pending');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('Bookshop');
+  await page.getByRole('combobox', { name: 'Books' }).selectOption('Personal');
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole('combobox', { name: 'Books' }).selectOption('Freelance');
+  await expect(page.getByText('No pending transactions in Freelance.')).toBeVisible();
+  await page.getByRole('button', { name: 'Show everything' }).click();
+
+  const two = (d: string, name: string, a: string, b: string) => `2026-12-${d} ${name}\n    ${a}   $1\n    ${b}\n`;
+  await openFiles(page, {
+    'main.journal': [two('10', 'Line pending', 'expenses:x', '! liabilities:card'), two('11', 'One side each', '* assets:a', '! assets:b'), two('12', 'Half open', '! assets:a', 'assets:b'), two('13', 'Card cleared', 'expenses:x', '* liabilities:card'), two('14', 'Never touched', 'expenses:x', 'assets:a'), two('15', '! Whole pending', 'expenses:x', 'assets:a'), two('16', '* Whole cleared', 'expenses:x', 'assets:a'), two('17', 'Half cleared', '* assets:a', 'assets:b')].join('\n'),
+  });
+  const names = async () => (await rows(page).allInnerTexts()).map((t) => /[A-Z][a-z]+ [a-z]+( each)?/.exec(t.replace(/\n/g, ' ').replace(/^.*?(Sun|Mon|Tue|Wed|Thu|Fri|Sat) /, ''))?.[0]);
+  await pick('Any');
+  await expect(rows(page)).toHaveCount(8);
+  const PENDING = ['Whole pending', 'Half open', 'One side each', 'Line pending'];
+  await expect(rows(page).filter({ hasText: /Pending/ })).toHaveCount(4);
+  await pick('Pending');
+  await expect.poll(names).toEqual(PENDING);
+  await pick('Cleared');
+  await expect.poll(names).toEqual(['Whole cleared', 'Card cleared']);
+  await pick('Not cleared');
+  await expect.poll(names).toEqual(['Half cleared', 'Never touched']);
+  await pick('Any');
+  for (const words of ['pending', 'status:pending']) {
+    await search(page, words);
+    await expect.poll(names, { message: words }).toEqual(PENDING);
+  }
+  // Asked of hledger rather than filtered here.
+  await search(page, 'x');
+  await pick('Pending');
+  await expect.poll(names).toEqual(['Whole pending', 'Line pending']);
+});
+
+test('Back leaves the page at the first press after editing an entry from its sheet', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'account/liabilities:credit%20card');
+  const dialog = page.getByRole('dialog');
+  for (const how of ['close', 'back']) {
+    await page.locator('main li button.row, main li .row').first().click();
+    await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Edit' })).toBeVisible();
+    if (how === 'close') await page.getByRole('dialog', { name: 'Edit' }).getByRole('button', { name: 'Close' }).first().click();
+    else await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/account\//);
+    await page.waitForFunction(() => !(history.state as { plSheet?: string } | null)?.plSheet);
+  }
+  await page.goBack();
+  await expect(page).not.toHaveURL(/#\/account\//);
 });
 
 test('an entry’s own sheet and form clear one side at a time', async ({ page }) => {
@@ -248,6 +318,7 @@ test('closing a year keeps its statements readable', async ({ page }) => {
     await page.getByRole('radio', { name: mode }).check();
     await page.getByRole('button', { name: 'Close 2025', exact: true }).click();
     await expect(page.getByText(/^Closed 2025/)).toBeVisible();
+    await expect(page.getByText(/^Closed 2025/)).toHaveCount(0); // before the next one says the same
   }
   await go(page, 'statements');
   await page.getByLabel('Period').selectOption({ label: 'Last year' });

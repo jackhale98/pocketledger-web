@@ -13,6 +13,8 @@ export async function openDemo(page: Page) {
 
 /** Change page inside the running app (a full load would start the engine again). */
 export async function go(page: Page, hash: string) {
+  // A sheet that has just closed is still stepping back in the history.
+  await page.waitForFunction(() => !!document.querySelector('dialog[open]') || !(history.state as { plSheet?: string } | null)?.plSheet);
   await page.evaluate((h) => {
     location.hash = `#/${h}`;
   }, hash);

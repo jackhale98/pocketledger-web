@@ -220,7 +220,7 @@ test('search takes plain words, including "and"', async ({ page }) => {
   await expect(rows(page).first()).toContainText('Bean There');
   await expect(rows(page).filter({ hasText: 'Landlord' })).toHaveCount(0);
   await search(page, 'food and drink');
-  await expect(page.getByText('No transactions match.')).toBeVisible();
+  await expect(page.getByText('No transactions match “food and drink”.')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 

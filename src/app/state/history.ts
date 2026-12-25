@@ -4,6 +4,8 @@
 let leaving: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
 let goingBack = false;
 let waiting: (() => void)[] = [];
+/** Sheets that closed under another one (Edit opened from an entry): their entry goes when it comes up. */
+const covered = new Set<string>();
 
 function settled() {
   goingBack = false;
@@ -11,12 +13,19 @@ function settled() {
   waiting = [];
   for (const f of run) f();
 }
-if (typeof window !== 'undefined') window.addEventListener('popstate', () => goingBack && settled());
+if (typeof window !== 'undefined')
+  window.addEventListener('popstate', () => {
+    if (covered.delete(history.state?.plSheet)) {
+      goingBack = true;
+      history.back();
+    } else if (goingBack) settled();
+  });
 
 const afterBack = (f: () => void) => (goingBack ? void waiting.push(f) : f());
 
 export function enterSheet(id: string): void {
   afterBack(() => {
+    covered.delete(id);
     // One sheet giving way to another takes over its entry.
     if (leaving) {
       clearTimeout(leaving.timer);
@@ -28,7 +37,11 @@ export function enterSheet(id: string): void {
 
 export function leaveSheet(id: string): void {
   afterBack(() => {
-    if (history.state?.plSheet !== id) return; // Back was pressed, or a page opened from the sheet
+    const now: string | undefined = history.state?.plSheet;
+    if (now !== id) {
+      if (now) covered.add(id);
+      return; // otherwise Back was pressed, or a page opened from the sheet
+    }
     leaving = {
       id,
       timer: setTimeout(() => {
@@ -51,3 +64,17 @@ export function openPage(hash: string): void {
     } else location.hash = hash;
   });
 }
+
+// A link tapped in that moment waits as well.
+if (typeof window !== 'undefined')
+  window.addEventListener(
+    'click',
+    (e) => {
+      if ((!goingBack && !leaving) || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = e.target instanceof Element ? e.target.closest('a[href^="#/"]') : null;
+      if (!link) return;
+      e.preventDefault();
+      openPage(link.getAttribute('href')!);
+    },
+    true,
+  );

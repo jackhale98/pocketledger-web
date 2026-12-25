@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Status } from '../../src/lib/contracts/engine';
-import { entryMark, markAll, markOf, setMarks } from '../../src/lib/journal/status';
+import { entryMark, listMark, markAll, markOf, setMarks } from '../../src/lib/journal/status';
 import { draftFromText, formatTxn, writer } from '../../src/lib/journal/writer';
 import { planBulk } from '../../src/lib/journal/bulk';
 import { findTxnSpans } from '../../src/lib/journal/locate';
@@ -65,6 +65,16 @@ describe('clearing marks', () => {
     expect(entryMark(t('*', '', ''), bank)).toBe('*');
     expect(entryMark(t('', '', ''), bank)).toBe('');
     expect(entryMark(t('', '!', ''), bank)).toBe('!');
+  });
+
+  it('a list shows an entry as pending while any statement line is', () => {
+    const t = (status: Status, a: Status, b: Status, second = 'assets:b') => ({ status, postings: [{ account: 'assets:a', status: a }, { account: second, status: b }] });
+    expect(listMark(t('', '!', '', 'expenses:x'), bank)).toBe('!');
+    expect(listMark(t('', '*', '!'), bank)).toBe('!');
+    expect(listMark(t('!', '*', ''), bank)).toBe('!');
+    expect(listMark(t('', '*', ''), bank)).toBe('');
+    expect(listMark(t('!', '*', '', 'expenses:x'), bank)).toBe('*');
+    expect(listMark(t('*', '', ''), bank)).toBe('*');
   });
 
   it('marking a selection covers every line of it', () => {

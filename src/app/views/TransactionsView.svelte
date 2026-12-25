@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { entryMark } from '$lib/journal/status';
+  import { listMark } from '$lib/journal/status';
   import type { Txn } from '$lib/contracts/engine';
   import type { MixedAmount } from '$lib/contracts/amount';
   import { dec, formatAmount, isNegative, sumMixed } from '$lib/engine/decimal';
@@ -7,7 +7,7 @@
   import { EngineCallError } from '$lib/engine/client';
   import { app } from '../state/app.svelte';
   import { editor } from '../state/editor.svelte';
-  import { presetRange, rangeOptions, monthName, dayParts, type PresetId } from '../lib/periods';
+  import { presetRange, rangeLabel, rangeOptions, monthName, dayParts, type PresetId } from '../lib/periods';
   import { splitDescription, subline } from '../lib/names';
   import { chartCommodity, styleOf } from '../lib/primary';
   import { ui } from '../state/ui.svelte';
@@ -55,7 +55,9 @@
         // Quoted: "and", "or" and "not" are words here, not operators.
         const re = `"${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/"/g, '.')}"`;
         const num = /^-?\d+(\.\d+)?$/.test(w) ? ` or amt:${w.replace(/^-/, '')} or amt:-${w.replace(/^-/, '')}` : '';
-        return `expr:desc:${re} or acct:${re} or note:${re} or code:${re}${num}`;
+        // The list says "Pending", so looking for the word finds those too.
+        const mark = /^pending$/i.test(w) ? ' or any:"status:!"' : '';
+        return `expr:desc:${re} or acct:${re} or note:${re} or code:${re}${num}${mark}`;
       });
   }
 
@@ -96,7 +98,7 @@
             ...(q ? { query: query ? parseQuery(q) : wordsQuery(q) } : {}),
             ...(r.begin || r.end ? { period: r } : {}),
             ...(fc ? { forecast: true } : {}),
-            ...(st ? { filters: [st === 'u' ? ['not:status:*', 'not:status:!'] : [`status:${st}`]] } : {}),
+            ...(st ? { filters: [[`any:status:${st === 'u' ? '' : st}`]] } : {}),
           });
           if (mine !== asked) return; // a newer search has been made
           queryResult = found;
@@ -148,7 +150,8 @@
     const { begin, end } = range;
     if (begin) list = list.filter((t) => t.date >= begin);
     if (end) list = list.filter((t) => t.date < end);
-    if (statusFilter) list = list.filter((t) => (statusFilter === 'u' ? t.status === '' : t.status === statusFilter));
+    // By the mark the list shows, which may be on a line and not on the entry itself.
+    if (statusFilter) list = list.filter((t) => (listMark(t, app.onStatement) || 'u') === statusFilter);
     const sorted = [...list].sort((a, b) => (a.date === b.date ? a.index - b.index : a.date < b.date ? -1 : 1));
     return newest ? sorted.reverse() : sorted;
   });
@@ -200,6 +203,13 @@
   $effect(() => {
     void [search, preset, statusFilter, newest, forecast];
     limit = 150;
+  });
+
+  /** Why the list is empty: what it is limited to. */
+  const nothing = $derived.by(() => {
+    const status = { '': '', '*': 'cleared ', '!': 'pending ', u: 'uncleared ' }[statusFilter];
+    const dates = preset === 'all' ? '' : preset === 'custom' ? ' between those dates' : `, ${rangeLabel(preset).toLowerCase()}`;
+    return `No ${status}transactions${search.trim() ? ` match “${search.trim()}”` : ''}${app.bookName ? ` in ${app.bookName}` : ''}${dates}.`;
   });
 
   // Select mode (bulk actions). Picks follow their transactions across saves and
@@ -278,7 +288,7 @@
         <a class="btn" href="#/import">Import from your bank</a>
       </div>
     {:else}
-      <p>No transactions match.</p>
+      <p>{nothing}</p>
       <button class="btn" type="button" onclick={resetFilters}>Show everything</button>
     {/if}
   </div>
@@ -326,7 +336,7 @@
   <span class="main">
     <span class="title">{d.payee || '(no description)'}</span>
     <span class="sub">
-      {#if entryMark(t, app.onStatement) === '!'}<mark>Pending</mark>{/if}
+      {#if listMark(t, app.onStatement) === '!'}<mark>Pending</mark>{/if}
       {#if t.generated}<mark>Upcoming</mark>{/if}
       {subline(d.note, h.where)}
     </span>

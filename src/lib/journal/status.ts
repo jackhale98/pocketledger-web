@@ -60,3 +60,13 @@ export function entryMark(t: { status: Status; postings: { account: string; stat
   if (!marks.length || marks.every((m) => m === marks[0])) return marks[0] ?? t.status;
   return marks.includes('*') ? 'part' : '!';
 }
+
+/**
+ * The one mark a list shows an entry by and filters it by: pending while any of its statement
+ * accounts is, cleared once they all are, and otherwise not cleared.
+ */
+export function listMark(t: Parameters<typeof entryMark>[0], onStatement: (account: string) => boolean): Status {
+  const mark = entryMark(t, onStatement);
+  if (mark !== 'part') return mark;
+  return t.postings.some((p) => !p.generated && onStatement(p.account) && markOf(t.status, p.status) === '!') ? '!' : '';
+}

@@ -40,8 +40,8 @@ function boolTerm(term: string): string {
   const m = /^(date2?|desc|payee|note|acct|amt|code|cur|status|real|depth|tag|type|expr|any|all):([\s\S]*)$/i.exec(t);
   const [kind, value] = m ? [m[1]!.toLowerCase(), m[2]!] : ['acct', t];
   if (kind === 'expr') return `${not}(${value})`;
-  if (kind === 'any' || kind === 'all') return `${not}${kind}:(${value})`;
   const q = value.includes('"') ? "'" : '"';
+  if (kind === 'any' || kind === 'all') return `${not}${kind}:${q}${value}${q}`;
   return `${not}${kind}:${/^[\w.:/<>=*!^$|-]*$/.test(value) ? value : `${q}${value}${q}`}`;
 }
 
@@ -72,9 +72,12 @@ export function noneOf(queries: string[][]): string[] {
 }
 
 /** A query as a person types it. With `and`, `or` or `not` between terms it is hledger's `expr:` kind. */
-export function parseQuery(q: string): string[] {
+export function parseQuery(typed: string): string[] {
+  // hledger only knows the marks themselves; people write what they are called.
+  const q = typed.replace(/\bstatus:(pending|cleared|uncleared|unmarked)\b/gi, (_, w: string) => `status:${{ pending: '!', cleared: '*' }[w.toLowerCase()] ?? ''}`);
   const terms = splitQuery(q);
-  return terms.length > 1 && !/^expr:/i.test(q.trim()) && terms.some((t) => /^\(?(and|or|not)$/i.test(t)) ? [`expr:${q.trim()}`] : terms;
+  if (terms.length < 2 || !terms.some((t) => /^\(?(and|or|not)$/i.test(t))) return terms;
+  return [/^expr:/i.test(q.trim()) ? q.trim() : `expr:${q.trim()}`];
 }
 
 /** Split a raw hledger query string into argv words, honouring quotes ("a b", 'a b'). */
