@@ -16,19 +16,28 @@
 //   local deleted, remote edited      → keep the remote edit
 //   deleted on both sides             → forget it
 //
+// Two guards keep a remote problem from becoming a local loss: when *none* of
+// the files synced before are on the remote any more (a renamed branch, a
+// removed folder) the sync stops with RemoteGone and touches nothing, and a
+// file removed here because it was deleted elsewhere leaves a recoverable copy
+// (local.ts, keepRemoved).
+//
 // Uploads are conditional on `baseRev`, so a write racing another device
 // fails with RemoteConflict instead of overwriting it; the engine then runs
 // another round, which merges it.
 //
-// Post-merge validation: when any three-way merge happened (or the vault is
-// already `conflicted`), the would-be vault is passed to `validate`
-// (engine.check). If it reports errors, nothing is uploaded this round, the
+// Validation: when any three-way merge happened, when remote changes arrive
+// while local ones wait to upload, or while the vault is already `conflicted`,
+// the would-be vault is passed to `validate` (engine.check). The middle case
+// matters because edits to *different* files can break the journal together: a
+// statement balance recorded here and an older purchase added elsewhere. If it reports errors, nothing is uploaded this round, the
 // merged text is kept locally (still pending), the errors come back in
 // `SyncResult.invalid` and `vault.conflicted` is set. Uploads stay held until
 // the vault validates again (the person fixes it), then the flag clears.
 
 import {
   RemoteConflict,
+  RemoteGone,
   RemoteNotFound,
   type FileConflict,
   type StoredFile,
@@ -38,7 +47,7 @@ import {
   type VaultRecord,
   type VaultStore,
 } from '$lib/contracts/storage';
-import { updateFile } from './local';
+import { keepRemoved, updateFile } from './local';
 import { hasConflictMarkers, merge3 } from './merge';
 import { pool, syncable } from './paths';
 
@@ -89,7 +98,7 @@ type Action =
   /** Remote changed and local is clean (or deleted with remote edited): take theirs. */
   | { kind: 'take'; remote: Remote }
   /** Both changed, merged cleanly. */
-  | { kind: 'merge'; remote: Remote; text: string }
+  | { kind: 'merge'; remote: Remote; text: string; duplicates: string[] }
   | { kind: 'conflict'; remote: Remote; merged: string }
   /** Upload local text against `rev` (null = create). */
   | { kind: 'upload'; text: string; rev: string | null }
@@ -113,6 +122,8 @@ const emptyResult = (): SyncResult => ({
   deleted: [],
   conflicts: [],
   invalid: [],
+  refused: [],
+  duplicates: [],
 });
 
 const REVISION_KEY = (vaultId: string) => `sync:revision:${vaultId}`;
@@ -161,9 +172,12 @@ export class VaultSyncEngine implements SyncEngine {
    * Record the person's resolution of a conflict: `text` becomes the local
    * version and the remote text they saw becomes the merge base, so the next
    * sync uploads it (or merges it again if the remote moved on meanwhile).
+   * The vault is marked `conflicted`, so that sync validates before uploading.
    */
   async resolve(vaultId: string, conflict: FileConflict, text: string): Promise<void> {
     if (hasConflictMarkers(text)) throw new Error(`${conflict.path} still has conflict markers`);
+    const vault = await this.store.getVault(vaultId);
+    if (vault && !vault.conflicted) await this.store.putVault({ ...vault, conflicted: true });
     const remoteRev = (conflict as Partial<SyncConflict>).remoteRev;
     await updateFile(this.store, vaultId, conflict.path, (cur) => {
       const { deleted: _deleted, ...rest } = cur ?? {
@@ -186,6 +200,12 @@ export class VaultSyncEngine implements SyncEngine {
     });
   }
 
+  /** After RemoteGone, on the person's request: treat this device's files as new and upload them all again. */
+  async reupload(vaultId: string): Promise<void> {
+    for (const { path } of await this.store.listFiles(vaultId))
+      await updateFile(this.store, vaultId, path, (f) => (f && !f.deleted ? { ...f, base: null, baseRev: null, dirty: true } : null));
+  }
+
   async #serial<T>(vaultId: string, run: () => Promise<T>): Promise<T> {
     const prior = this.#queue.get(vaultId) ?? Promise.resolve();
     const next = prior.catch(() => undefined).then(run);
@@ -206,9 +226,11 @@ export class VaultSyncEngine implements SyncEngine {
     const retries = this.#opts.maxRetries ?? 2;
     for (let round = 0; ; round += 1) {
       const { result, again } = await this.#round(vault, provider);
-      // Conflicts and validation are about the latest state only.
+      // Conflicts, validation and refusals are about the latest state only.
       total.conflicts = result.conflicts;
       total.invalid = result.invalid;
+      total.refused = result.refused;
+      total.duplicates.push(...result.duplicates);
       for (const k of ['pulled', 'pushed', 'deleted'] as const)
         for (const p of result[k]) if (!total[k].includes(p)) total[k].push(p);
       if (!again || round >= retries) break;
@@ -246,6 +268,9 @@ export class VaultSyncEngine implements SyncEngine {
       remoteName.set(path, e.path);
     }
 
+    const synced = [...local.values()].filter((f) => f.baseRev !== null && !f.deleted);
+    if (synced.length && !synced.some((f) => remote.has(f.path))) throw new RemoteGone(synced.length);
+
     // ------------------------------------------------------------ download
     const paths = [...new Set([...local.keys(), ...remote.keys()])].sort();
     const needs = paths.filter((p) => remote.has(p) && remote.get(p) !== local.get(p)?.baseRev);
@@ -280,7 +305,11 @@ export class VaultSyncEngine implements SyncEngine {
 
     // ------------------------------------------------------------ validate
     let hold = false;
-    if (this.#opts.validate && (merged || vault.conflicted)) {
+    const incoming = plans.some(({ action: a }) => a.kind === 'take' || a.kind === 'dropLocal');
+    const outgoing = plans.some(({ action: a }) => a.kind === 'upload' || a.kind === 'deleteRemote');
+    // The stored flag, not only the caller's record: `resolve` sets it.
+    const flagged = !!vault.conflicted || !!(await this.store.getVault(vault.id))?.conflicted;
+    if (this.#opts.validate && (merged || flagged || (incoming && outgoing))) {
       this.#progress(vault.id, 'validating');
       const files: Record<string, string> = {};
       for (const f of stored) if (!f.deleted) files[f.path] = f.text;
@@ -294,7 +323,7 @@ export class VaultSyncEngine implements SyncEngine {
         hold = true;
         result.invalid = errors.map(({ path, message }) => ({ path, message }));
       }
-      if (hold !== !!vault.conflicted) await this.#setConflicted(vault, hold);
+      if (hold !== flagged || hold !== !!vault.conflicted) await this.#setConflicted(vault, hold);
     }
 
     // --------------------------------------------------------------- apply
@@ -358,6 +387,7 @@ export class VaultSyncEngine implements SyncEngine {
           break;
         case 'dropLocal':
         case 'purge':
+          if (action.kind === 'dropLocal' && snap?.text.trim()) await keepRemoved(this.store, vault.id, path, snap.text, this.#now());
           await this.#commit(path, snap, vault.id, null);
           result.deleted.push(path);
           break;
@@ -391,10 +421,14 @@ export class VaultSyncEngine implements SyncEngine {
             dirty: false,
           });
           result.pushed.push(path);
-          if (action.kind === 'merge' && action.text !== snap?.text) result.pulled.push(path);
+          if (action.kind === 'merge') {
+            if (action.text !== snap?.text) result.pulled.push(path);
+            for (const text of action.duplicates) result.duplicates.push({ path, text });
+          }
         }
       } catch (e) {
         if (!(e instanceof RemoteConflict) && !(e instanceof RemoteNotFound)) throw e;
+        result.refused.push({ path, message: e instanceof RemoteConflict ? e.detail : 'the remote folder or branch was not found' });
         // Another device got there first: keep the merge locally (still pending
         // against the remote version it was based on) and merge again next round.
         if (action.kind === 'merge')
@@ -453,7 +487,7 @@ export class VaultSyncEngine implements SyncEngine {
       unionInsertions: snap.base !== null && (this.#opts.unionInsertions ?? true),
     });
     if (!result.clean) return { kind: 'conflict', remote, merged: result.text };
-    return { kind: 'merge', remote, text: result.text };
+    return { kind: 'merge', remote, text: result.text, duplicates: result.duplicates };
   }
 
   /**

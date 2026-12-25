@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { RemoteNotFound, type SyncProvider } from '$lib/contracts/storage';
+import { RemoteConflict, RemoteGone, RemoteNotFound, type SyncProvider } from '$lib/contracts/storage';
+import { removedFiles } from '$lib/sync/local';
 import type { SyncConflict } from '$lib/sync/engine';
 import { Device, FakeProvider } from './helpers/sync-fakes';
 
@@ -37,7 +38,7 @@ describe('VaultSyncEngine: basics', () => {
     expect(await dev.pending()).toEqual([]);
     const reads = remote.reads;
     const again = await dev.sync();
-    expect(again).toEqual({ pulled: [], pushed: [], deleted: [], conflicts: [], invalid: [] });
+    expect(again).toEqual({ pulled: [], pushed: [], deleted: [], conflicts: [], invalid: [], refused: [], duplicates: [] });
     // Our own uploads are not downloaded again.
     expect(remote.reads).toBe(reads);
   });
@@ -254,6 +255,7 @@ describe('VaultSyncEngine: deletions', () => {
     const remote = new FakeProvider();
     remote.put('a.journal', J('a'));
     remote.put('b.journal', J('b'));
+    remote.put('main.journal', J('m'));
     const dev = new Device(remote);
     await dev.sync();
     remote.remove('a.journal');
@@ -261,8 +263,27 @@ describe('VaultSyncEngine: deletions', () => {
     await dev.edit('b.journal', J('b edited'));
     const r = await dev.sync();
     expect(r.deleted).toEqual(['a.journal']);
-    expect(await dev.paths()).toEqual(['b.journal']);
+    expect(await dev.paths()).toEqual(['b.journal', 'main.journal']);
     expect(remote.text('b.journal')).toBe('b edited\n');
+    // …and what was removed here can be brought back.
+    expect(await removedFiles(dev.store, 'v1')).toMatchObject([{ path: 'a.journal', text: 'a\n' }]);
+  });
+
+  it('touches nothing when the whole remote has vanished (renamed branch, removed folder)', async () => {
+    const remote = new FakeProvider();
+    remote.put('main.journal', J('m'));
+    remote.put('2026.journal', J('y'));
+    const dev = new Device(remote);
+    await dev.sync();
+    remote.remove('main.journal');
+    remote.remove('2026.journal');
+    await expect(dev.sync()).rejects.toBeInstanceOf(RemoteGone);
+    expect(await dev.paths()).toEqual(['2026.journal', 'main.journal']);
+    // The person asks to upload this device's copy again.
+    await dev.engine.reupload('v1');
+    await dev.sync();
+    expect(remote.text('main.journal')).toBe('m\n');
+    expect(remote.text('2026.journal')).toBe('y\n');
   });
 
   it('deletes remotely what was deleted here', async () => {
@@ -313,5 +334,91 @@ describe('VaultSyncEngine: deletions', () => {
     expect(await dev.store.listFiles('v1')).toEqual([]);
     await dev.sync();
     expect(remote.files.size).toBe(0);
+  });
+});
+
+describe('VaultSyncEngine: two people', () => {
+  const T = (d: string, name: string, amt: number) => `${d} ${name}\n    expenses:food   $${amt}\n    assets:cash\n`;
+  const base = `${T('2026-01-01', 'Opening', 1)}\n${T('2026-01-02', 'Newest', 2)}`;
+
+  async function pair() {
+    const remote = new FakeProvider();
+    remote.put('main.journal', base);
+    const alex = new Device(remote);
+    const sam = new Device(remote);
+    await alex.sync();
+    await sam.sync();
+    return { remote, alex, sam };
+  }
+
+  it('editing or deleting the newest entry while the other person adds one is not a conflict', async () => {
+    for (const change of [(t: string) => t.replace('$2', '$20'), (t: string) => t.replace(`\n${T('2026-01-02', 'Newest', 2)}`, '')]) {
+      const { remote, alex, sam } = await pair();
+      await sam.edit('main.journal', `${base}\n${T('2026-01-03', 'Sam lunch', 9)}`);
+      await sam.sync();
+      await alex.edit('main.journal', change(base));
+      const r = await alex.sync();
+      expect(r.conflicts).toEqual([]);
+      expect(remote.text('main.journal')).toBe(change(base) + `\n${T('2026-01-03', 'Sam lunch', 9)}`);
+    }
+  });
+
+  it('reports an entry both people added, kept once', async () => {
+    const { remote, alex, sam } = await pair();
+    const same = `\n${T('2026-01-03', 'Bus ticket', 3)}`;
+    await sam.edit('main.journal', base + same);
+    await sam.sync();
+    await alex.edit('main.journal', `${base}${same}\n${T('2026-01-04', 'More', 4)}`);
+    const r = await alex.sync();
+    expect(r.duplicates).toEqual([{ path: 'main.journal', text: T('2026-01-03', 'Bus ticket', 3).trim() }]);
+    expect(remote.text('main.journal')!.match(/Bus ticket/g)).toHaveLength(1);
+    expect(remote.text('main.journal')).toContain('More');
+  });
+
+  it('says so when the service keeps refusing an upload', async () => {
+    const { remote, alex } = await pair();
+    remote.write = async (path) => {
+      throw new RemoteConflict(path, 'nope');
+    };
+    await alex.edit('main.journal', `${base}\n${T('2026-01-03', 'x', 1)}`);
+    expect((await alex.sync()).refused).toEqual([{ path: 'main.journal', message: 'nope' }]);
+    expect(await alex.pending()).toEqual(['main.journal']);
+  });
+
+  it('checks changes to different files together before uploading', async () => {
+    const remote = new FakeProvider();
+    remote.put('main.journal', J('include a.journal\ninclude b.journal'));
+    remote.put('a.journal', J('a'));
+    remote.put('b.journal', J('b'));
+    const validate = async (files: Record<string, string>) =>
+      files['a.journal']!.includes('assert') && files['b.journal']!.includes('backdated') ? [{ path: 'a.journal', message: 'balance assertion' }] : [];
+    const alex = new Device(remote, { validate });
+    const sam = new Device(remote, { validate });
+    await alex.sync();
+    await sam.sync();
+    await alex.edit('a.journal', J('a\nassert'));
+    await alex.sync();
+    await sam.edit('b.journal', J('b\nbackdated'));
+    const r = await sam.sync();
+    expect(r.invalid).toEqual([{ path: 'a.journal', message: 'balance assertion' }]);
+    expect(remote.text('b.journal')).toBe('b\n');
+    expect(sam.vault.conflicted).toBe(true);
+  });
+
+  it('a hand-made resolution is checked before it is uploaded', async () => {
+    const remote = new FakeProvider();
+    remote.put('main.journal', J('x'));
+    const validate = async (files: Record<string, string>) => (files['main.journal']!.includes('bad') ? [{ path: 'main.journal', message: 'unbalanced' }] : []);
+    const alex = new Device(remote, { validate });
+    await alex.sync();
+    remote.put('main.journal', J('theirs'));
+    await alex.edit('main.journal', J('mine'));
+    const c = (await alex.sync()).conflicts[0]!;
+    await alex.engine.resolve('v1', c, J('bad'));
+    expect((await alex.sync()).invalid).toHaveLength(1);
+    expect(remote.text('main.journal')).toBe('theirs\n');
+    await alex.edit('main.journal', J('good'));
+    expect((await alex.sync()).pushed).toEqual(['main.journal']);
+    expect(remote.text('main.journal')).toBe('good\n');
   });
 });

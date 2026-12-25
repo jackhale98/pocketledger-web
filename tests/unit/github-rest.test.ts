@@ -108,11 +108,7 @@ class FakeGitHub {
 function setup() {
   const gh = new FakeGitHub();
   const provider = GitHubRestProvider.fromRemote(
-    {
-      url: 'https://github.com/me/ledger.git',
-      branch: 'main',
-      author: { name: 'Pat', email: 'pat@example.com' },
-    },
+    { url: 'https://github.com/me/ledger.git', branch: 'main' },
     async () => gh.token,
     gh.fetch,
   );
@@ -166,8 +162,9 @@ describe('GitHubRestProvider', () => {
     expect(put.body).toMatchObject({
       message: 'Add main.journal (PocketLedger)',
       branch: 'main',
-      author: { name: 'Pat', email: 'pat@example.com' },
     });
+    // GitHub credits the token's owner when no author is sent.
+    expect(put.body).not.toHaveProperty('author');
     expect(put.body).not.toHaveProperty('sha');
     // Create when it exists, update with a stale sha: both conflicts.
     await expect(provider.write('main.journal', 'b\n', null)).rejects.toBeInstanceOf(RemoteConflict);
@@ -229,10 +226,18 @@ describe('GitHubRestProvider', () => {
     await expect(limited.revision()).rejects.toBeInstanceOf(RemoteError);
   });
 
+  it('explains a protected branch instead of retrying as if someone else had written', async () => {
+    const { gh, provider } = setup();
+    gh.fetch = (async () => new Response(JSON.stringify({ message: 'Repository rule violations found: Changes must be made through a pull request.' }), { status: 409 })) as unknown as typeof fetch;
+    const guarded = GitHubRestProvider.fromRemote({ url: 'https://github.com/me/ledger.git', branch: 'main' }, async () => gh.token, gh.fetch);
+    await expect(guarded.write('main.journal', 'a\n', null)).rejects.toThrow(/main doesn't accept direct changes.*pull request/);
+    void provider;
+  });
+
   it('refuses non-GitHub remotes', () => {
     expect(() =>
       GitHubRestProvider.fromRemote(
-        { url: 'https://gitlab.com/me/ledger.git', branch: 'main', author: { name: 'a', email: 'b' } },
+        { url: 'https://gitlab.com/me/ledger.git', branch: 'main' },
         () => null,
       ),
     ).toThrow(/github\.com/);

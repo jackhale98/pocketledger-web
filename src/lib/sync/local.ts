@@ -106,3 +106,62 @@ export async function pendingCount(
 ): Promise<number> {
   return (await store.listFiles(vaultId)).filter((f) => f.dirty && include(f.path)).length;
 }
+
+/**
+ * Save edits only if the vault still holds exactly `latest` (the files the
+ * edits were based on and hledger checked). Returns false, writing nothing,
+ * when a sync or another tab got there first: rebase and try again.
+ */
+export async function saveIfUnchanged(
+  store: VaultStore,
+  vaultId: string,
+  latest: Record<string, string>,
+  changes: LocalChange[],
+  now: () => number = Date.now,
+): Promise<boolean> {
+  if (!store.updateFiles) {
+    const cur = await localTexts(store, vaultId);
+    if (!sameTexts(cur, latest)) return false;
+    await saveLocal(store, vaultId, changes, now);
+    return true;
+  }
+  return store.updateFiles(vaultId, (files) => {
+    const cur: Record<string, string> = {};
+    for (const [p, f] of files) if (!f.deleted) cur[p] = f.text;
+    if (!sameTexts(cur, latest)) return null;
+    const out = new Map<string, StoredFile | null>();
+    for (const c of changes) {
+      const next = applyLocalEdit(files.get(c.path), vaultId, c, now());
+      if (next !== undefined) out.set(c.path, next);
+    }
+    return out;
+  });
+}
+
+function sameTexts(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
+// ------------------------------------------------------------- recoverable copies
+
+export interface RemovedFile {
+  path: string;
+  text: string;
+  at: number;
+}
+const REMOVED = (vaultId: string) => `removed:${vaultId}`;
+const KEEP = 20;
+
+/** Keep a copy of a file that a sync is about to remove here. */
+export async function keepRemoved(store: VaultStore, vaultId: string, path: string, text: string, at = Date.now()) {
+  const list = (await store.getSetting<RemovedFile[]>(REMOVED(vaultId))) ?? [];
+  await store.setSetting(REMOVED(vaultId), [{ path, text, at }, ...list.filter((f) => f.path !== path || f.text !== text)].slice(0, KEEP));
+}
+export async function removedFiles(store: VaultStore, vaultId: string): Promise<RemovedFile[]> {
+  return (await store.getSetting<RemovedFile[]>(REMOVED(vaultId))) ?? [];
+}
+export async function forgetRemoved(store: VaultStore, vaultId: string, file: RemovedFile) {
+  const list = await removedFiles(store, vaultId);
+  await store.setSetting(REMOVED(vaultId), list.filter((f) => !(f.path === file.path && f.at === file.at)));
+}

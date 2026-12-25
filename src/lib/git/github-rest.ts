@@ -70,7 +70,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
 
   /** From a vault's GitRemote (`transport: 'rest'`). */
   static fromRemote(
-    remote: Pick<GitRemote, 'url' | 'branch' | 'author'>,
+    remote: Pick<GitRemote, 'url' | 'branch'>,
     token: GitHubRestOptions['token'],
     fetcher?: typeof fetch,
   ): GitHubRestProvider {
@@ -82,7 +82,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
       repo: loc.repo,
       branch: remote.branch || 'main',
       token,
-      author: remote.author,
+      // No author: GitHub then credits the person the token belongs to.
       fetcher,
     });
   }
@@ -112,13 +112,24 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
     return res;
   }
 
-  async #fail(res: Response): Promise<never> {
-    let message = '';
+  async #message(res: Response): Promise<string> {
     try {
-      message = ((await res.json()) as { message?: string }).message ?? '';
+      return ((await res.json()) as { message?: string }).message ?? '';
     } catch {
-      /* not JSON */
+      return ''; // not JSON
     }
+  }
+
+  /** 409/422 on a write: a stale sha (someone else wrote first), or a rule that will never let it through. */
+  async #refused(path: string, res: Response): Promise<never> {
+    const message = await this.#message(res);
+    if (/\brule|protected|pull request|review|status check|not permitted/i.test(message))
+      throw new RemoteError(res.status, `${this.#o.branch} doesn't accept direct changes (${message})`, 'GitHub');
+    throw new RemoteConflict(path, message);
+  }
+
+  async #fail(res: Response): Promise<never> {
+    const message = await this.#message(res);
     if (res.status === 403)
       throw new RemoteAuthError(
         `GitHub: ${message || 'forbidden'} — the token needs Contents read/write on ${this.#o.owner}/${this.#o.repo}.`,
@@ -194,7 +205,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
       }),
     });
     // 409: sha doesn't match; 422: "sha wasn't supplied" (the file exists already).
-    if (res.status === 409 || res.status === 422) throw new RemoteConflict(path);
+    if (res.status === 409 || res.status === 422) return this.#refused(path, res);
     if (res.status === 404) throw rev ? new RemoteConflict(path) : new RemoteNotFound(path);
     if (!res.ok) return this.#fail(res);
     const body = (await res.json()) as { content: { sha: string } };
@@ -221,7 +232,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
       }),
     });
     if (res.status === 404) return;
-    if (res.status === 409 || res.status === 422) throw new RemoteConflict(path);
+    if (res.status === 409 || res.status === 422) return this.#refused(path, res);
     if (!res.ok) return this.#fail(res);
   }
 

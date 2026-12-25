@@ -13,8 +13,8 @@ const base = `2026-01-01 Opening
 
 describe('merge3', () => {
   it('takes the only side that changed', () => {
-    expect(merge3(base, base, 'x\n')).toEqual({ clean: true, text: 'x\n', conflicts: 0 });
-    expect(merge3(base, 'y\n', base)).toEqual({ clean: true, text: 'y\n', conflicts: 0 });
+    expect(merge3(base, base, 'x\n')).toEqual({ clean: true, text: 'x\n', conflicts: 0, duplicates: [] });
+    expect(merge3(base, 'y\n', base)).toEqual({ clean: true, text: 'y\n', conflicts: 0, duplicates: [] });
     expect(merge3(base, 'z\n', 'z\n').text).toBe('z\n');
   });
 
@@ -29,7 +29,7 @@ describe('merge3', () => {
   it('merges edits to adjacent lines line by line', () => {
     const b = 'a\nb\nc\n';
     const r = merge3(b, 'A\nb\nc\n', 'a\nB\nc\n');
-    expect(r).toEqual({ clean: true, text: 'A\nB\nc\n', conflicts: 0 });
+    expect(r).toEqual({ clean: true, text: 'A\nB\nc\n', conflicts: 0, duplicates: [] });
   });
 
   it('keeps both transactions appended at the end on two devices (local first)', () => {
@@ -65,7 +65,7 @@ describe('merge3', () => {
   it('keeps CRLF line endings and a missing final newline byte for byte', () => {
     const b = 'a\r\nb\r\nc';
     const r = merge3(b, 'A\r\nb\r\nc', 'a\r\nb\r\nC');
-    expect(r).toEqual({ clean: true, text: 'A\r\nb\r\nC', conflicts: 0 });
+    expect(r).toEqual({ clean: true, text: 'A\r\nb\r\nC', conflicts: 0, duplicates: [] });
     expect(linesWithEol('x\ny')).toEqual(['x\n', 'y']);
   });
 });

@@ -370,9 +370,11 @@ export class IsoGitWorkspace implements GitWorkspace {
   async pull(
     resolutions?: Map<string, string>,
     onProgress?: (p: GitProgress) => void,
+    /** `fetched`: the caller just ran `fetch()`; only integrate. */
+    options: { fetched?: boolean } = {},
   ): Promise<GitPullResult> {
     const none: GitPullResult = { updated: [], conflicts: [], invalid: [] };
-    await this.fetch(onProgress);
+    if (!options.fetched) await this.fetch(onProgress);
     const branch = await this.branch();
     const local = await this.head();
     const remote = await this.#remoteHead(branch);

@@ -5,8 +5,11 @@ import { isConfFile, journalFlags } from './flags';
 export const ENGINE_EXTENSIONS = ['.journal', '.hledger', '.ledger', '.j', '.rules', '.csv', '.prices', '.timeclock', '.timedot'];
 export const JOURNAL_EXTENSIONS = ['.journal', '.hledger', '.ledger', '.j', '.prices'];
 
-export const isEngineFile = (path: string) =>
-  ENGINE_EXTENSIONS.some((e) => path.toLowerCase().endsWith(e)) && !path.split('/').some((p) => p.startsWith('.'));
+/** Hidden folders are skipped; a hidden *file* is fine (`.hledger.journal` is hledger's own default), except macOS's `._` shadows. */
+export const isEngineFile = (path: string) => {
+  const parts = path.split('/');
+  return ENGINE_EXTENSIONS.some((e) => path.toLowerCase().endsWith(e)) && !parts.slice(0, -1).some((p) => p.startsWith('.')) && !parts[parts.length - 1]!.startsWith('._');
+};
 /** Files a vault keeps: what hledger reads plus hledger.conf (read by the app, not passed to hledger). */
 export const isVaultFile = (path: string) => isEngineFile(path) || isConfFile(path);
 

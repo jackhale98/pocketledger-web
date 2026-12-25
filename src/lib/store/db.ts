@@ -21,6 +21,9 @@ const SECRETS = 'secrets';
 /** Secret key for something belonging to one vault; `deleteVault` removes all of them. */
 export const vaultSecretKey = (vaultId: string, name: string) => `vault:${vaultId}:${name}`;
 
+/** Settings that belong to one vault (`<name>:<vaultId>`), deleted with it. */
+export const VAULT_SETTINGS = ['removed', 'sync:revision', 'fsa'];
+
 export interface IdbStoreOptions {
   name?: string;
   /** Defaults to `globalThis.indexedDB` (pass fake-indexeddb in tests). */
@@ -94,8 +97,9 @@ export class IdbVaultStore implements VaultStore {
   async deleteVault(id: string): Promise<void> {
     const db = await this.#open();
     const prefix = vaultSecretKey(id, '');
-    await transact(db, [VAULTS, FILES, SECRETS], 'readwrite', (tx) => {
+    await transact(db, [VAULTS, FILES, SECRETS, SETTINGS], 'readwrite', (tx) => {
       tx.objectStore(VAULTS).delete(id);
+      for (const k of VAULT_SETTINGS) tx.objectStore(SETTINGS).delete(`${k}:${id}`);
       const files = tx.objectStore(FILES);
       const cursor = files.index('vaultId').openKeyCursor(id);
       cursor.onsuccess = () => {
@@ -183,6 +187,42 @@ export class IdbVaultStore implements VaultStore {
       throw holder.error ?? e;
     }
     return holder.value;
+  }
+
+  /**
+   * Atomic read-modify-write of a whole vault: `fn` sees every file and returns
+   * the updates (path → record, `null` to delete), or `null` to write nothing.
+   * Resolves with whether it wrote.
+   */
+  async updateFiles(
+    vaultId: string,
+    fn: (current: Map<string, StoredFile>) => Map<string, StoredFile | null> | null,
+  ): Promise<boolean> {
+    const db = await this.#open();
+    const holder: { wrote: boolean; error?: unknown } = { wrote: false };
+    try {
+      await transact(db, FILES, 'readwrite', (tx) => {
+        const store = tx.objectStore(FILES);
+        const all = store.index('vaultId').getAll(vaultId) as IDBRequest<StoredFile[]>;
+        all.onsuccess = () => {
+          try {
+            const updates = fn(new Map(all.result.map((f) => [f.path, f])));
+            if (!updates) return;
+            for (const [path, f] of updates) {
+              if (f === null) store.delete([vaultId, path]);
+              else store.put(plain(f));
+            }
+            holder.wrote = true;
+          } catch (e) {
+            holder.error = e;
+            tx.abort();
+          }
+        };
+      });
+    } catch (e) {
+      throw holder.error ?? e;
+    }
+    return holder.wrote;
   }
 
   // ---------------------------------------------------------------- settings

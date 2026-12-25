@@ -17,8 +17,19 @@ export interface VaultRecord {
   remote?: DropboxRemote | GitRemote | null;
   /** Default target for new transactions (vault-relative); null = rootFile. */
   addTarget?: string | null;
+  /** Two sets of books in one journal, e.g. business and personal (see src/app/lib/books.ts). */
+  books?: Books | null;
   /** Vault is in a conflicted state after a merge that failed `check`. */
   conflicted?: boolean;
+}
+
+export interface Books {
+  /** e.g. "Business". */
+  name: string;
+  /** What everything else is called, e.g. "Personal". */
+  other: string;
+  /** Words that mark an entry as `name`: a part of an account name, or a tag. */
+  words: string[];
 }
 
 export interface DropboxRemote {
@@ -76,6 +87,8 @@ export interface VaultStore {
   /** Atomic read-modify-write of one file (optional; the sync engine uses it when present). */
   /** `fn` returns the record to write, `null` to delete, or `undefined` to leave it. */
   updateFile?(vaultId: string, path: string, fn: (f: StoredFile | undefined) => StoredFile | null | undefined): Promise<StoredFile | undefined>;
+  /** Atomic read-modify-write of all of a vault's files; `fn` returns updates by path (`null` deletes), or `null` to write nothing. */
+  updateFiles?(vaultId: string, fn: (current: Map<string, StoredFile>) => Map<string, StoredFile | null> | null): Promise<boolean>;
 }
 
 export interface RemoteEntry {
@@ -101,7 +114,11 @@ export interface SyncProvider {
 }
 
 export class RemoteConflict extends Error {
-  constructor(readonly path: string) {
+  constructor(
+    readonly path: string,
+    /** What the service said, when it said anything. */
+    readonly detail = '',
+  ) {
     super(`${path} changed elsewhere`);
     this.name = 'RemoteConflict';
   }
@@ -126,6 +143,16 @@ export class RemoteError extends Error {
   }
 }
 
+/** The remote has none of the files this vault synced before (folder or branch gone or emptied). */
+export class RemoteGone extends Error {
+  constructor(readonly files: number) {
+    super(
+      `The synced folder or branch is empty or missing, but this device has ${files} file(s) from it. Nothing was removed here.`,
+    );
+    this.name = 'RemoteGone';
+  }
+}
+
 export interface FileConflict {
   path: string;
   base: string | null;
@@ -144,6 +171,10 @@ export interface SyncResult {
   conflicts: FileConflict[];
   /** Merged text that applied cleanly but failed engine.check → vault marked conflicted. */
   invalid: { path: string; message: string }[];
+  /** Uploads the service kept refusing (e.g. a protected branch); still pending here. */
+  refused: { path: string; message: string }[];
+  /** The same lines added on both sides, kept once. */
+  duplicates: { path: string; text: string }[];
 }
 
 export interface SyncEngine {

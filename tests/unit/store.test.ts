@@ -100,6 +100,25 @@ for (const [name, make] of [
       ).rejects.toThrow('nope');
     });
 
+    it('updateFiles sees the whole vault and writes all or nothing', async () => {
+      const store = make();
+      const f = (path: string, text: string) => ({ vaultId: 'v', path, text, base: null, baseRev: null, dirty: true, modifiedAt: 1 });
+      await store.putFiles([f('a', '1'), f('b', '2')]);
+      expect(await store.updateFiles('v', () => null)).toBe(false);
+      expect(
+        await store.updateFiles('v', (cur) => {
+          expect([...cur.keys()].sort()).toEqual(['a', 'b']);
+          return new Map([['a', null], ['c', f('c', '3')]]);
+        }),
+      ).toBe(true);
+      expect((await store.listFiles('v')).map((x) => x.path)).toEqual(['b', 'c']);
+      await expect(
+        store.updateFiles('v', () => {
+          throw new Error('stop');
+        }),
+      ).rejects.toThrow('stop');
+    });
+
     it('stores plain copies (callers can keep mutating their objects)', async () => {
       const v = vault('a');
       await store.putVault(v);

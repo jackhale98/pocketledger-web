@@ -1,7 +1,7 @@
 // Which files take part in sync, and small path helpers shared by providers.
 
 /** Extensions hledger journals and their companions use. */
-export const SYNC_EXTENSIONS = ['.journal', '.hledger', '.ledger', '.j', '.rules', '.csv', '.prices'];
+export const SYNC_EXTENSIONS = ['.journal', '.hledger', '.ledger', '.j', '.rules', '.csv', '.prices', '.timeclock', '.timedot'];
 
 const EXT = new RegExp(`(?:${SYNC_EXTENSIONS.map((e) => e.replace('.', '\\.')).join('|')})$`, 'i');
 
