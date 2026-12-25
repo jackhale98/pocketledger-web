@@ -1,0 +1,277 @@
+// The figures, on small journals where the right answer is known by hand (and from hledger).
+import { expect, test } from '@playwright/test';
+import { add, fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, settled, source } from './helpers';
+
+const REC = [
+  '2026-01-01 * Opening\n    assets:checking   $1000\n    equity:opening\n',
+  '2026-01-05 Shop\n    expenses:food   $30\n    assets:checking\n',
+  '2026-01-06 Cheque not yet cashed\n    expenses:rent   $50\n    assets:checking\n',
+  '2026-01-08 Coffee\n    expenses:coffee   $3\n    assets:checking\n',
+  '2026-01-08 Coffee\n    expenses:coffee   $3\n    assets:checking\n',
+].join('\n');
+
+test('reconcile with a cheque outstanding, and two identical coffees', async ({ page }) => {
+  await openFiles(page, { 'main.journal': REC });
+  await go(page, 'reconcile?account=assets:checking');
+  await page.getByLabel('Statement date').fill('2026-01-31');
+  await page.getByLabel('Balance on the statement').fill('967');
+  const list = page.getByRole('region', { name: 'Not yet cleared' }).getByRole('listitem');
+  await expect(list).toHaveCount(4);
+  await list.filter({ hasText: 'Shop' }).getByRole('checkbox').check();
+  await list.filter({ hasText: 'Coffee' }).first().getByRole('checkbox').check();
+  await expect(list.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  await expect(page.locator('.status')).toContainText('Matches');
+  await expect(page.getByText('2 entries are still outstanding')).toBeVisible();
+  await noAxeViolations(page);
+  await page.getByRole('button', { name: 'Mark 2 cleared' }).click();
+  await expect(page.getByText('2 cleared in checking')).toBeVisible();
+  await expect(list).toHaveCount(2);
+  const text = await source(page, 'main.journal');
+  // Only this account's side of each entry is marked, and the outstanding cheque blocks no save.
+  expect(text.match(/\* assets:checking/g)).toHaveLength(2);
+  expect(text).not.toContain('Reconciled');
+});
+
+test('reconcile records the balance when nothing is outstanding, with cents and a decimal comma', async ({ page }) => {
+  await openFiles(page, { 'main.journal': 'commodity 1.000,00 EUR\n\n2026-12-01 Opening\n    assets:checking   1.970,50 EUR\n    equity:opening\n' });
+  await go(page, 'reconcile?account=assets:checking');
+  await page.getByLabel('Statement date').fill('2026-12-31');
+  await page.getByLabel('Balance on the statement').fill('1.970,50');
+  await page.getByRole('button', { name: 'Tick all' }).click();
+  await expect(page.locator('.status')).toContainText('Matches');
+  await page.getByRole('button', { name: 'Mark 1 cleared' }).click();
+  await expect(page.getByText('1 cleared in checking')).toBeVisible();
+  expect(await source(page, 'main.journal')).toMatch(/assets:checking\s+0(,00)? EUR = 1\.?970,50 EUR/);
+});
+
+test('budget goals on a parent and its child both count', async ({ page }) => {
+  const t = new Date();
+  const m = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`;
+  await openFiles(page, {
+    'main.journal': [
+      `${m}-01 * Opening\n    assets:checking   $1000\n    equity:opening\n`,
+      `${m}-01 Shop\n    expenses:food:groceries   $50\n    assets:checking\n`,
+      `${m}-01 Diner\n    expenses:food:dining   $30\n    assets:checking\n`,
+      `${m}-01 Fun\n    expenses:fun   $20\n    assets:checking\n`,
+      '~ monthly from 2024-01-01\n    expenses:food           $500\n    expenses:food:dining    $200\n    expenses:fun            $100\n    assets:checking\n',
+    ].join('\n'),
+  });
+  await go(page, 'budget');
+  await expect(page.getByRole('region', { name: 'Budget summary' })).toContainText('$100 spent of $800');
+  await expect(page.getByRole('button', { name: /^food/ })).toContainText('$80 of $700');
+  await noAxeViolations(page);
+});
+
+test('a dot from a phone keypad is a decimal point in a decimal-comma currency', async ({ page }) => {
+  await openFiles(page, { 'main.journal': 'commodity 1.000,00 EUR\n\n2026-12-01 Opening\n    assets:checking   1.000,00 EUR\n    equity:opening\n' });
+  await add(page, { desc: 'Lunch', to: 'expenses:food', amount: '12.50', from: 'assets:checking' });
+  await expect(rows(page).filter({ hasText: 'Lunch' })).toContainText('12,50');
+  expect(await source(page, 'main.journal')).toMatch(/expenses:food\s+12,50 EUR/);
+});
+
+test('an account filter narrows a report', async ({ page }) => {
+  await openFiles(page, { 'main.journal': '2026-12-01 * Opening\n    assets:checking   $1000\n    equity:opening\n\n2026-12-05 * Shop\n    expenses:food   $50\n    assets:checking\n\n2026-12-06 * Fun\n    expenses:fun   $20\n    assets:checking\n\nP 2026-10-01 EUR $1.125\nP 2026-11-01 EUR $1.13\n' });
+  await go(page, 'reports');
+  const spent = page.getByRole('region', { name: 'Where it went' });
+  await expect(spent).toContainText('food');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('searchbox').or(page.getByRole('textbox')).first().fill('acct:fun');
+  await page.keyboard.press('Enter');
+  await expect(spent).not.toContainText('food');
+  await expect(spent).toContainText('$20');
+  // Three decimals are three decimals.
+  await go(page, 'reports/prices');
+  await expect(page.locator('main table').first()).toContainText('$1.13');
+  await expect(page.locator('main table').first()).toContainText('+0.4%');
+});
+
+test('importing a bank file: categories, "always", balances, notes and real repeats', async ({ page }) => {
+  const csv = 'Date,Description,Amount,Balance,Ref\n12/18/2026,GROCER MART #12,-20.00,930.00,r1\n12/20/2026,Cafe Sol,-5.00,925.00,r2\n12/20/2026,Cafe Sol,-5.00,920.00,r3\n12/22/2026,GROCER MART #98,-30.00,890.00,r4\n';
+  await openFiles(page, { 'main.journal': '2026-12-01 * Opening\n    assets:checking   $950\n    equity:opening\n\n2026-12-20 * Cafe\n    expenses:coffee   $5\n    assets:checking\n\n2026-12-02 Shop\n    expenses:groceries   $0\n    assets:checking\n' });
+  await go(page, 'import');
+  await page.locator('main input[type=file]').setInputFiles({ name: 'bank.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  // No rules file was needed: the columns, the date format and the account are worked out.
+  const list = page.locator('main ul.rows > li');
+  await expect(list).toHaveCount(4);
+  await expect(list.first()).toContainText('GROCER MART #12');
+  // One coffee is already there; the second one is new.
+  await expect(page.getByText('already in your journal')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Add 3 transactions' })).toBeVisible();
+
+  await list.first().getByRole('button', { name: 'Choose a category' }).click();
+  await page.getByRole('combobox', { name: 'Category' }).fill('expenses:groceries');
+  await expect(page.getByRole('textbox', { name: 'Text to look for' })).toHaveValue('GROCER MART');
+  await noAxeViolations(page);
+  await page.getByRole('button', { name: 'Set category' }).click();
+  // The rule catches the other visit too.
+  await expect(list.filter({ hasText: 'groceries' })).toHaveCount(2);
+  await page.getByRole('button', { name: /^No category 1/ }).click();
+  await expect(list).toHaveCount(1);
+  await list.getByRole('button', { name: 'Choose a category' }).click();
+  await page.getByRole('combobox', { name: 'Category' }).fill('expenses:coffee');
+  await page.getByRole('checkbox', { name: /Always/ }).uncheck();
+  await page.getByRole('button', { name: 'Set category' }).click();
+
+  // Statement balances and notes from the rules are kept.
+  await page.getByRole('button', { name: 'How it is read' }).click();
+  const rules = page.getByRole('textbox', { name: 'Rules', exact: true });
+  await rules.fill((await rules.inputValue()).replace(/^fields .*$/m, 'fields date, description, amount, balance, ref').replace(/^account1.*$/m, 'account1 assets:checking\ncomment1 ref:%ref'));
+  await expect(list).toHaveCount(4);
+  await fits(page, 'import');
+  await page.getByRole('button', { name: 'Add 3 transactions' }).click();
+  await expect(page.getByText('Added 3 transactions')).toBeVisible();
+  const text = await source(page, 'main.journal');
+  expect(text).toMatch(/assets:checking\s+\$-30(\.00)? = \$890(\.00)?\s+; ref:r4/);
+  expect(text.match(/expenses:groceries\s+\$[23]0/g)).toHaveLength(2);
+  expect(await source(page, 'import/bank.csv.rules')).toContain('if GROCER MART\n  account2 expenses:groceries');
+
+  // Next month, the same bank's file is read and sorted without asking.
+  await go(page, 'import');
+  await page.locator('main input[type=file]').setInputFiles({ name: 'january.csv', mimeType: 'text/csv', buffer: Buffer.from(csv.split('\n')[0] + '\n01/05/2027,GROCER MART #3,-9.00,881.00,r5\n') });
+  await expect(list).toHaveCount(1);
+  await expect(list).toContainText('groceries');
+});
+
+test('closing a year keeps its statements readable', async ({ page }) => {
+  await openFiles(page, { 'main.journal': '2025-01-01 * Opening\n    assets:checking   $1000\n    equity:opening\n\n2025-03-05 * Client\n    assets:checking   $700\n    income:sales\n\n2025-12-06 * Shop\n    expenses:food   $20\n    assets:checking\n' });
+  for (const mode of [/^Retain earnings/, /^Start a new file/]) {
+    await go(page, 'close');
+    await page.getByRole('combobox', { name: 'Year', exact: true }).selectOption('2025');
+    await page.getByRole('radio', { name: mode }).check();
+    await page.getByRole('button', { name: 'Close 2025', exact: true }).click();
+    await expect(page.getByText(/^Closed 2025/)).toBeVisible();
+  }
+  await go(page, 'statements');
+  await page.getByLabel('Period').selectOption({ label: 'Last year' });
+  if (new Date().getFullYear() !== 2026) {
+    await page.getByLabel('Period').selectOption({ label: 'Custom dates' });
+    await page.getByLabel('From').fill('2025-01-01');
+    await page.getByLabel(/^To/).fill('2025-12-31');
+  }
+  await expect(page.getByRole('row', { name: /^Net worth/ })).toContainText('$1,680');
+  await expect(page.getByText('Year-end closing entries are left out')).toBeVisible();
+  await page.getByRole('tab', { name: 'Income statement' }).click();
+  await expect(page.locator('main table')).toContainText('$700');
+  await expect(page.getByRole('row', { name: /^Net/ })).toContainText('$680');
+});
+
+test('business and personal: one menu, every page', async ({ page }) => {
+  await openFiles(page, { 'main.journal': '2026-12-01 * Opening\n    assets:checking   $1000\n    equity:opening\n\n2026-12-05 * Client A\n    assets:checking   $700\n    income:business:sales\n\n2026-12-06 * Laptop stand\n    expenses:business:kit   $60\n    assets:checking\n\n2026-12-07 * Dinner\n    expenses:food   $40\n    assets:checking\n\n2026-12-08 * Train to client\n    ; business:\n    expenses:travel   $15\n    assets:checking\n' });
+  await go(page, 'settings');
+  const region = page.getByRole('region', { name: 'Business and personal' });
+  await region.getByRole('checkbox').check();
+  await expect(region).toContainText('2 accounts');
+  await go(page, 'transactions');
+  await page.getByLabel('Books').selectOption('Business');
+  await expect(rows(page)).toHaveCount(3);
+  await go(page, 'reports');
+  await settled(page);
+  await expect(page.locator('main table').first()).toContainText('$75');
+  await go(page, 'statements');
+  await page.getByRole('tab', { name: 'Income statement' }).click();
+  await expect(page.getByRole('row', { name: /^Net/ })).toContainText('$625');
+  await page.getByLabel('Books').selectOption('Personal');
+  await expect(page.getByRole('row', { name: /^Net/ })).toContainText('$40');
+});
+
+test('an unfinished entry survives a stray tap and a switch to text', async ({ page }) => {
+  await openDemo(page);
+  await newEntry(page).click();
+  const d = page.getByRole('dialog', { name: 'New transaction' });
+  await d.getByRole('combobox', { name: 'Description' }).fill('Draft I typed');
+  await page.mouse.click(5, 5);
+  await expect(d).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+  await expect(d).toBeHidden();
+  await newEntry(page).click();
+  await expect(d.getByRole('combobox', { name: 'Description' })).toHaveValue('Draft I typed');
+  await d.getByRole('button', { name: 'Start over' }).click();
+  await d.getByRole('button', { name: 'Close' }).last().click();
+
+  await rows(page).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
+  const e = page.getByRole('dialog', { name: 'Edit' });
+  await e.getByRole('combobox', { name: 'Description' }).fill('CHANGED IN FORM');
+  await e.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(e.getByLabel('Journal text')).toHaveValue(/CHANGED IN FORM/);
+});
+
+test('a check enforced on saving blocks only what fails it', async ({ page }) => {
+  await openFiles(page, { 'main.journal': 'account assets:checking\naccount expenses:food\naccount equity:opening\n\n2026-12-01 * Opening\n    assets:checking   $1000\n    equity:opening\n' });
+  await go(page, 'check');
+  await page.locator('main li', { hasText: 'Accounts are declared' }).getByRole('checkbox').check();
+  await go(page, 'transactions');
+  await add(page, { desc: 'Allowed', to: 'expenses:food', amount: '1', from: 'assets:checking' });
+  await expect(rows(page).filter({ hasText: 'Allowed' })).toHaveCount(1);
+});
+
+test('hledger’s own default file name can be opened, and files renamed or deleted', async ({ page }) => {
+  await openFiles(page, { '.hledger.journal': REC + '\ninclude old.journal\n', 'old.journal': '2025-01-01 Old\n    expenses:food   $1\n    assets:cash\n' });
+  await go(page, 'files/old.journal');
+  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByRole('textbox', { name: 'New name' }).fill('2025.journal');
+  await page.getByRole('button', { name: 'Rename' }).last().click();
+  await expect(page.getByText('Renamed to 2025.journal')).toBeVisible();
+  expect(await source(page, '.hledger.journal')).toContain('include 2025.journal');
+  await go(page, 'files/2025.journal');
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByRole('dialog')).toContainText('It holds 1 entry');
+  await page.getByRole('button', { name: 'Delete file' }).click();
+  await expect(page.getByText('Deleted 2025.journal')).toBeVisible();
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).last().click();
+  await expect(page.getByRole('link', { name: /2025\.journal/ })).toBeVisible();
+});
+
+test('a bank file that shares its name with other rules is read by its own columns, and they stay as they were', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'import');
+  await page.locator('main input[type=file]').setInputFiles({ name: 'bank.csv', mimeType: 'text/csv', buffer: Buffer.from('Posting Date,Payee,Debit,Credit\n12/18/2026,GROCER MART,20.00,\n12/21/2026,ACME PAYROLL,,2400.00\n') });
+  const list = page.locator('main ul.rows > li');
+  await expect(list).toHaveCount(2);
+  await expect(list.last()).toContainText('2,400.00');
+  await page.getByRole('button', { name: 'Add 2 transactions' }).click();
+  await expect(page.getByText('Added 2 transactions')).toBeVisible();
+  expect(await source(page, 'import/bank.csv.rules')).toContain('demo bank');
+  expect(await source(page, 'import/bank-2.csv.rules')).toContain('amount-out');
+});
+
+test('a table’s average is over the months that have entries', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'reports/table');
+  const rent = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'rent' }) });
+  await expect(rent.getByRole('cell').last()).toHaveText('$1,650.00');
+});
+
+test('what is left of a goal carries over, and yearly goals show under Year', async ({ page }) => {
+  const t = new Date();
+  const month = (back: number) => new Date(Date.UTC(t.getFullYear(), t.getMonth() - back, 1)).toISOString().slice(0, 7);
+  await openFiles(page, {
+    'main.journal': [
+      `${month(1)}-01 Shop\n    expenses:food   $60\n    assets:checking\n`,
+      `${month(0)}-01 Shop\n    expenses:food   $30\n    assets:checking\n`,
+      `~ monthly from ${month(1)}-01\n    expenses:food   $100\n    assets:checking\n`,
+      `~ yearly from ${t.getFullYear()}-01-01\n    expenses:insurance   $600\n    assets:checking\n`,
+    ].join('\n'),
+  });
+  await go(page, 'budget');
+  const food = page.getByRole('button', { name: /^food/ });
+  await expect(food).toContainText('$70 left');
+  await page.getByRole('checkbox', { name: /Carry over/ }).check();
+  await page.getByLabel(/^since/).fill(month(1));
+  // $100 a month, $60 spent last month and $30 in this one.
+  await expect(food).toContainText('$110 left');
+  await expect(food).toContainText('plus $40 carried over');
+  await page.getByRole('button', { name: 'Year', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^insurance/ })).toContainText('$600');
+});
+
+test('every listed check is one hledger knows', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'check');
+  const items = page.locator('main li');
+  await page.getByRole('button', { name: 'Run all' }).click();
+  await expect(items.getByText(/^(Passed|Failed)$/)).toHaveCount(await items.count());
+  await expect(page.locator('main')).not.toContainText(/unknown/);
+  await expect(items.filter({ hasText: 'Accounts are declared' })).toContainText('Passed');
+  await expect(items.filter({ hasText: 'Exchange rates are written down' })).toContainText('Passed');
+});

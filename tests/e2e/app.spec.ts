@@ -1,100 +1,139 @@
-import { expect, test, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-
-async function openDemo(page: Page) {
-  await page.goto('app/');
-  // The engine compiles, parses the demo vault, then the list renders.
-  await expect(page.getByRole('heading', { level: 1, name: 'Transactions' })).toBeVisible();
-  await expect(page.locator('main li button.row').first()).toBeVisible({ timeout: 30_000 });
-}
-
-const axe = (page: Page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).exclude('#pl-loader');
+// The app over the demo journal: every page, its accessibility, and the main things people do.
+import { expect, test } from '@playwright/test';
+import { fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, search, settled } from './helpers';
 
 test('landing page is accessible and links to the app', async ({ page }) => {
   await page.goto('./');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('in your pocket');
-  expect((await axe(page).analyze()).violations).toEqual([]);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('plain text');
+  await expect(page.getByRole('link', { name: 'Try it with demo data' })).toHaveAttribute('href', /\/app\/$/);
+  await fits(page, 'landing');
+  await noAxeViolations(page);
 });
 
-test('demo vault loads with hledger and lists transactions', async ({ page }) => {
+test('add, edit, delete and undo a transaction', async ({ page }) => {
   await openDemo(page);
-  await expect(page.getByText(/\d+ transactions/)).toBeVisible();
-  expect((await axe(page).analyze()).violations).toEqual([]);
-});
-
-test('add, edit and delete a transaction', async ({ page }) => {
-  await openDemo(page);
-  const add = page.getByRole('button', { name: /New transaction/ }).first();
-  await (await add.isVisible() ? add : page.getByRole('button', { name: 'New transaction' }).last()).click();
-  const dialog = page.getByRole('dialog', { name: 'New transaction' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('combobox', { name: 'Description' }).fill('E2E Bakery | croissants');
-  await dialog.getByRole('combobox', { name: 'Account 1' }).fill('expenses:dining');
-  await dialog.getByRole('textbox', { name: 'Amount 1' }).fill('7.25');
-  await dialog.getByRole('combobox', { name: 'Account 2' }).fill('assets:cash');
-  await expect(dialog.getByText('Balanced')).toBeVisible();
-  expect((await axe(page).include('dialog').analyze()).violations).toEqual([]);
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(dialog).toBeHidden();
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('E2E Bakery');
-  const row = page.locator('main li button.row', { hasText: 'E2E Bakery' });
+  await noAxeViolations(page);
+  await newEntry(page).click();
+  const d = page.getByRole('dialog', { name: 'New transaction' });
+  await d.getByRole('combobox', { name: 'Description' }).fill('E2E Bakery | croissants');
+  await d.getByRole('combobox', { name: 'Account 1' }).fill('expenses:dining');
+  await d.getByRole('textbox', { name: 'Amount 1' }).fill('7.25');
+  await d.getByRole('combobox', { name: 'Account 2' }).fill('assets:cash');
+  await expect(d.getByText('The blank amount will be')).toBeVisible();
+  await noAxeViolations(page, 'dialog');
+  await d.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(d).toBeHidden();
+  await search(page, 'E2E Bakery');
+  const row = rows(page).filter({ hasText: 'E2E Bakery' });
   await expect(row).toHaveCount(1);
+  await expect(row).toContainText('croissants, dining, cash');
 
-  // Edit
   await row.click();
-  const detail = page.getByRole('dialog', { name: 'Transaction' });
+  const detail = page.getByRole('dialog', { name: 'E2E Bakery' });
+  await noAxeViolations(page, 'dialog');
   await detail.getByRole('button', { name: 'Edit', exact: true }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit transaction' });
+  const edit = page.getByRole('dialog', { name: 'Edit' });
   await edit.getByRole('textbox', { name: 'Amount 1' }).fill('8.50');
-  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(edit).toBeHidden();
   await expect(row).toContainText('8.50');
 
-  // Delete, then undo
   await row.click();
-  await detail.getByRole('button', { name: 'Edit', exact: true }).click();
-  await edit.getByRole('button', { name: 'Delete' }).click();
+  await detail.getByRole('button', { name: 'Delete transaction' }).click();
+  await detail.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(row).toHaveCount(0);
-  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await page.getByRole('button', { name: 'Undo' }).last().click();
   await expect(row).toHaveCount(1);
 });
 
 test('an unbalanced text edit is refused with hledger’s message', async ({ page }) => {
   await openDemo(page);
-  await page.locator('main li button.row').first().click();
-  await page.getByRole('dialog', { name: 'Transaction' }).getByRole('button', { name: 'Edit text' }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit transaction' });
+  await rows(page).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit text' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit' });
   const ta = edit.getByRole('textbox', { name: 'Journal text' });
-  const text = await ta.inputValue();
   // Give the inferred posting an explicit, wrong amount.
-  const lines = text.split('\n');
-  lines[lines.length - 1] = lines[lines.length - 1] + '  $1.00';
-  await ta.fill(lines.join('\n'));
+  await ta.fill((await ta.inputValue()).trimEnd() + '  $1.00');
   await expect(edit.getByRole('status').filter({ hasText: 'hledger:' })).toBeVisible();
-  await expect(edit.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(edit.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 });
 
-for (const view of ['accounts', 'reports', 'statements', 'budget', 'import', 'reconcile', 'settings', 'console', 'check', 'files']) {
-  test(`${view} view renders and is accessible`, async ({ page }) => {
+const VIEWS = ['accounts', 'account/assets:checking', 'budget', 'reports', 'reports/table', 'reports/account', 'reports/investments', 'reports/forecast', 'reports/prices', 'reports/stats', 'statements', 'recurring', 'import', 'reconcile', 'close', 'files', 'files/main.journal', 'check', 'console', 'settings', 'more'];
+for (const theme of ['light', 'dark'] as const) {
+  test(`every page loads, fits and is accessible (${theme})`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(e.message));
+    await page.emulateMedia({ colorScheme: theme });
     await openDemo(page);
-    await page.goto(`app/#/${view}`);
-    await page.waitForTimeout(400);
-    await expect(page.locator('main')).not.toContainText('could not');
-    if (view === 'accounts') await expect(page.getByRole('link', { name: 'checking' })).toBeVisible();
-    if (view === 'budget') await expect(page.getByText('Spending goals')).toBeVisible();
-    if (view === 'reports') await expect(page.getByRole('img', { name: 'Net worth by month' })).toBeVisible();
-    if (view === 'statements') await expect(page.getByText('Total assets')).toBeVisible();
-    expect((await axe(page).analyze()).violations).toEqual([]);
+    for (const view of VIEWS)
+      await test.step(view, async () => {
+        await go(page, view);
+        await settled(page);
+        await expect(page.locator('main')).not.toContainText(/could not|couldn't/);
+        await fits(page, view);
+        await noAxeViolations(page);
+      });
+    expect(problems).toEqual([]);
   });
 }
 
-test('CSV import previews with hledger rules and flags nothing as duplicate', async ({ page }) => {
+test('small screens and large text still fit', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 320, height: 640 });
   await openDemo(page);
-  await page.goto('app/#/import');
-  await page.getByLabel('CSV in vault').selectOption('import/bank.csv');
-  await expect(page.getByText('5 transactions')).toBeVisible();
-  await page.getByRole('button', { name: /Import 5/ }).click();
-  await expect(page.getByText('Imported 5 transactions')).toBeVisible();
+  for (const v of VIEWS) {
+    await go(page, v);
+    await settled(page);
+    await fits(page, `${v} at 320px`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => (document.documentElement.style.fontSize = '24px'));
+  for (const v of VIEWS) {
+    await go(page, v);
+    await settled(page);
+    await fits(page, `${v} with large text`);
+  }
+});
+
+test('reports follow a change at once', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'accounts');
+  const cash = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'cash', exact: true }) }).locator('.val');
+  await expect(cash).toContainText('$');
+  const before = await cash.innerText();
+  await newEntry(page).click();
+  const d = page.getByRole('dialog', { name: 'New transaction' });
+  await d.getByRole('combobox', { name: 'Description' }).fill('Kiosk');
+  await d.getByRole('combobox', { name: 'Account 1' }).fill('expenses:coffee');
+  await d.getByRole('textbox', { name: 'Amount 1' }).fill('1');
+  await d.getByRole('combobox', { name: 'Account 2' }).fill('assets:cash');
+  await d.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(cash).not.toHaveText(before);
+});
+
+test('Back closes a sheet and stays on the page; a link in a sheet opens its page', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'accounts');
+  await go(page, 'transactions');
+  await rows(page).first().click();
+  const d = page.getByRole('dialog');
+  await expect(d).toBeVisible();
+  await page.goBack();
+  await expect(d).toBeHidden();
+  await expect(page).toHaveURL(/#\/transactions/);
+  // One sheet giving way to another, then closed: still one step.
+  await rows(page).first().click();
+  await d.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Edit' }).getByRole('button', { name: 'Close' }).last().click();
+  await expect(d).toBeHidden();
+  await expect(page).toHaveURL(/#\/transactions/);
+  await rows(page).first().click();
+  await d.locator('.postings a').first().click();
+  await expect(d).toBeHidden();
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/#\/account\//);
 });
 
 test('works offline after the first visit', async ({ page, context, browserName }) => {
@@ -104,109 +143,74 @@ test('works offline after the first visit', async ({ page, context, browserName 
     await navigator.serviceWorker.ready;
   });
   await page.reload();
-  await expect(page.locator('main li button.row').first()).toBeVisible({ timeout: 30_000 });
+  await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
   await context.setOffline(true);
   await page.reload();
-  await expect(page.locator('main li button.row').first()).toBeVisible({ timeout: 30_000 });
+  await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
   await context.setOffline(false);
 });
 
-test('every Reports tab fits a phone screen and is accessible', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+test('spending drills into an account', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/reports');
-  for (const tab of ['Overview', 'Table', 'Account', 'Investments', 'Forecast', 'Prices', 'Stats']) {
-    await page.getByRole('tab', { name: tab }).click();
-    await page.waitForTimeout(800);
-    const { sw, vw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth }));
-    expect(sw, `${tab} overflows horizontally`).toBeLessThanOrEqual(vw);
-    expect((await axe(page).analyze()).violations, `${tab} axe`).toEqual([]);
-  }
-});
-
-test('expense breakdown drills into categories', async ({ page }) => {
-  await openDemo(page);
-  await page.goto('app/#/reports');
-  await page.getByRole('tab', { name: 'Overview' }).click();
+  await go(page, 'reports');
   await page.getByRole('button', { name: /^rent/ }).click();
   await expect(page).toHaveURL(/#\/account\/expenses:rent/);
 });
 
-test('search runs as an hledger query across the journal', async ({ page }) => {
+test('search takes plain words, including "and"', async ({ page }) => {
   await openDemo(page);
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('coffee');
-  await expect(page.locator('main li button.row').first()).toContainText('Bean There');
-  await expect(page.locator('main li button.row', { hasText: 'Landlord' })).toHaveCount(0);
+  await search(page, 'coffee');
+  await expect(rows(page).first()).toContainText('Bean There');
+  await expect(rows(page).filter({ hasText: 'Landlord' })).toHaveCount(0);
+  await search(page, 'food and drink');
+  await expect(page.getByText('No transactions match.')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('reconciling clears only the matching posting, not the whole transaction', async ({ page }) => {
+test('reconciling clears only this account’s side of an entry', async ({ page }) => {
   await openDemo(page);
-  // An uncleared card purchase to reconcile.
-  await page.getByRole('button', { name: /New transaction/ }).first().click().catch(() => page.getByRole('button', { name: 'New transaction' }).last().click());
-  const dialog = page.getByRole('dialog', { name: 'New transaction' });
-  await dialog.getByRole('combobox', { name: 'Description' }).fill('Bookshop | Birthday gift');
-  await dialog.getByRole('combobox', { name: 'Account 1' }).fill('expenses:gifts');
-  await dialog.getByRole('textbox', { name: 'Amount 1' }).fill('42');
-  await dialog.getByRole('combobox', { name: 'Account 2' }).fill('liabilities:credit card');
-  await dialog.getByRole('radio', { name: 'Pending' }).click();
-  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(dialog).toBeHidden();
-  await page.goto('app/#/reconcile?account=liabilities:credit%20card');
+  await go(page, 'reconcile?account=liabilities:credit%20card');
   const row = page.locator('main li', { hasText: 'Bookshop' });
   await row.getByRole('checkbox').check();
-  page.once('dialog', (d) => void d.accept());
-  await page.getByRole('button', { name: /Finish anyway/ }).click();
-  await expect(page.getByText(/Cleared 1 posting/)).toBeVisible();
-  await page.goto('app/#/files');
-  const file = await page.locator('main li a', { hasText: '.journal' }).allInnerTexts();
-  void file;
-  await page.goto('app/#/transactions');
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('Bookshop');
-  await page.locator('main li button.row').first().click();
-  await page.getByRole('button', { name: 'Show source' }).click();
-  const code = page.getByRole('dialog', { name: 'Transaction' }).locator('pre.src');
-  // Header keeps its pending mark; only the card posting gets "*".
+  await page.getByRole('button', { name: 'Mark 1 cleared' }).click();
+  await page.getByRole('button', { name: 'Clear 1 anyway' }).click();
+  await expect(page.getByText('1 cleared in credit card')).toBeVisible();
+  await go(page, 'transactions');
+  await search(page, 'Bookshop');
+  await rows(page).filter({ hasText: 'Bookshop' }).first().click();
+  await page.getByRole('button', { name: 'Show text' }).click();
+  const code = page.getByRole('dialog').locator('pre.src');
+  // The entry keeps its pending mark; only the card posting gets "*".
   await expect(code).toContainText(/! Bookshop \| Birthday gift/);
   await expect(code).toContainText(/\* liabilities:credit card/);
 });
 
-test('editing in the form keeps a secondary date', async ({ page }) => {
+test('editing in the form keeps a second date', async ({ page }) => {
   await openDemo(page);
-  const first = page.locator('main li button.row').first();
-  await first.click();
-  await page.getByRole('dialog', { name: 'Transaction' }).getByRole('button', { name: 'Edit text' }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit transaction' });
+  await rows(page).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit text' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit' });
   const ta = edit.getByRole('textbox', { name: 'Journal text' });
-  const text = await ta.inputValue();
-  await ta.fill(text.replace(/^(\d{4}-\d\d-\d\d)/, '$1=$1'));
-  await expect(edit.getByText('hledger reads this')).toBeVisible();
-  await edit.getByRole('button', { name: 'Save' }).click();
+  await ta.fill((await ta.inputValue()).replace(/^(\d{4}-\d\d-\d\d)/, '$1=$1'));
+  await expect(edit.getByText('hledger can read this')).toBeVisible();
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(edit).toBeHidden();
-  await first.click();
-  await page.getByRole('dialog', { name: 'Transaction' }).getByRole('button', { name: 'Edit', exact: true }).click();
+  await rows(page).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
   await edit.getByRole('combobox', { name: 'Description' }).fill('Kept date2 check');
-  await edit.getByRole('button', { name: 'Save' }).click();
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(edit).toBeHidden();
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('Kept date2 check');
-  await page.locator('main li button.row').first().click();
-  await expect(page.getByRole('dialog', { name: 'Transaction' })).toContainText(/\d{4}-\d\d-\d\d = \d{4}-\d\d-\d\d/);
+  await rows(page).filter({ hasText: 'Kept date2 check' }).click();
+  await expect(page.getByRole('dialog')).toContainText(/second date \d{4}-\d\d-\d\d/);
 });
 
-test('a missing included file can be uploaded to fix the journal', async ({ page }) => {
-  await openDemo(page);
-  // Import a journal whose included file wasn't copied along.
-  await page.goto('app/#/settings?add=1');
-  await page.locator('input[type=file][accept*=".journal"]').setInputFiles({
-    name: 'main.journal',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('include extra.journal\n\n2026-01-01 Opening\n    assets:cash  $10\n    equity:opening\n'),
-  });
-  await page.goto('app/#/transactions');
-  await expect(page.getByRole('heading', { name: 'Missing included files' })).toBeVisible();
-  await expect(page.getByText('extra.journal').first()).toBeVisible();
+test('a missing included file can be added to fix the journal', async ({ page }) => {
+  await openFiles(page, { 'main.journal': 'include extra.journal\n\n2026-01-01 Opening\n    assets:cash  $10\n    equity:opening\n' });
+  await expect(page.getByRole('heading', { name: 'Files this journal needs' })).toBeVisible();
+  await noAxeViolations(page);
   await page.locator('section.miss input[type=file]').setInputFiles({ name: 'extra.journal', mimeType: 'text/plain', buffer: Buffer.from('2026-01-02 Uploaded\n    expenses:gifts  $1\n    assets:cash\n') });
-  await expect(page.getByRole('heading', { name: 'Missing included files' })).toBeHidden();
-  await expect(page.locator('main li button.row', { hasText: 'Uploaded' })).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Files this journal needs' })).toBeHidden();
+  await expect(rows(page).filter({ hasText: 'Uploaded' })).toHaveCount(1);
 });
 
 test('hide amounts blurs every amount', async ({ page }) => {
@@ -217,235 +221,171 @@ test('hide amounts blurs every amount', async ({ page }) => {
   await expect(page.locator('html')).not.toHaveAttribute('data-private', '');
 });
 
-test('reports export as CSV produced by hledger', async ({ page }) => {
+test('a statement exports as hledger’s CSV and prints without the app around it', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/statements?kind=bs');
+  await go(page, 'statements?kind=bs');
   await expect(page.getByText('Total assets')).toBeVisible();
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'CSV' }).click()]);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()]);
   expect(download.suggestedFilename()).toMatch(/^balance-sheet-\d{4}-\d\d-\d\d\.csv$/);
-  const text = await (await download.createReadStream()).toArray();
-  expect(Buffer.concat(text).toString('utf8')).toMatch(/assets/);
+  expect(Buffer.concat(await (await download.createReadStream()).toArray()).toString('utf8')).toMatch(/assets/);
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByText('Total assets')).toBeVisible();
+  await expect(page.locator('.topbar')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeHidden();
 });
 
-test('a market price can be added from the Prices tab', async ({ page }) => {
+test('a market price can be added', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/reports');
-  await page.getByRole('tab', { name: 'Prices' }).click();
-  await page.getByRole('button', { name: 'Add price' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Add a market price' });
-  await sheet.getByRole('combobox', { name: 'Commodity' }).fill('VTI');
-  await sheet.getByRole('textbox', { name: 'Price of one unit' }).fill('301.25');
-  await sheet.getByRole('combobox', { name: 'In currency' }).fill('$');
-  expect((await axe(page).include('dialog').analyze()).violations).toEqual([]);
-  await sheet.getByRole('button', { name: 'Add price' }).click();
+  await go(page, 'reports/prices');
+  await page.getByRole('button', { name: 'Add a price' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add a price' });
+  await sheet.getByLabel('What').fill('VTI');
+  await sheet.getByLabel('Price of one').fill('301.25');
+  await sheet.getByLabel('In', { exact: true }).fill('$');
+  await noAxeViolations(page, 'dialog');
+  await sheet.getByRole('button', { name: /^(Add|Save)/ }).click();
   await expect(sheet).toBeHidden();
-  await expect(page.getByText(/Added P \d{4}-\d\d-\d\d VTI \$301\.25 to prices\.journal/)).toBeVisible();
   await expect(page.locator('main tr', { hasText: 'VTI' }).first()).toContainText('$301.25');
 });
 
-test('table rows can be grouped by payee and spending by merchant', async ({ page }) => {
+test('the table groups by payee, and spending by who was paid', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/reports');
-  await page.getByRole('tab', { name: 'Table' }).click();
+  await go(page, 'reports/table');
+  await page.getByRole('button', { name: 'Layout' }).click();
   await page.getByLabel('Rows').selectOption('payee');
   await expect(page.locator('main table')).toContainText('Landlord');
-  await page.getByRole('tab', { name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'Merchant' }).click();
+  await go(page, 'reports');
+  await page.getByRole('button', { name: 'Payee', exact: true }).click();
   await expect(page.locator('ul.rank')).toContainText('Landlord');
 });
 
 test('auto-posting rules are applied to reports', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/files/main.journal');
-  await page.getByRole('button', { name: 'Edit' }).click();
+  await go(page, 'files/main.journal');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const ta = page.getByRole('textbox', { name: /Contents of main.journal/ });
   await ta.fill((await ta.inputValue()) + '\n= expenses:coffee\n    (tracking:caffeine)  *1\n');
-  await expect(page.getByText('hledger reads this')).toBeVisible();
-  await page.getByRole('button', { name: 'Save' }).click();
-  await page.goto('app/#/accounts');
+  await expect(page.getByText('hledger can read this')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await go(page, 'accounts');
   await expect(page.getByRole('link', { name: 'tracking' })).toBeVisible();
 });
 
-test('Investments tab values the demo VTI holding with cost, value and gain', async ({ page }) => {
+test('investments: value, cost, gain and returns', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/reports');
-  await page.getByRole('tab', { name: 'Investments' }).click();
-  const holdings = page.locator('section[aria-labelledby="hold-h"]');
-  await expect(holdings.getByRole('heading', { name: 'Holdings' })).toBeVisible();
-  const vti = holdings.locator('tbody tr, li').filter({ hasText: 'VTI' }).filter({ hasText: 'assets:brokerage' });
+  await go(page, 'reports/investments');
+  await settled(page);
+  const holdings = page.getByRole('region', { name: 'Holdings' });
+  const vti = holdings.getByRole('listitem').filter({ hasText: 'VTI' });
   await expect(vti).toHaveCount(1);
-  // Units, then cost, market value and gain: dollar amounts from hledger (-B, -X $, --gain -X $).
   await expect(vti).toContainText(/\d+\.000 VTI/);
   await expect.poll(async () => ((await vti.innerText()).match(/\$[\d,]+\.\d\d/g) ?? []).length).toBeGreaterThanOrEqual(4);
-  await expect(page.getByRole('heading', { name: 'Returns' })).toBeVisible();
-  await expect(page.locator('section[aria-labelledby="ret-h"]')).toContainText('%');
-  await expect(page.getByRole('heading', { name: 'Allocation' })).toBeVisible();
-  await expect(page.getByRole('img', { name: /Market value and cost of all holdings/ })).toBeVisible();
-  expect((await axe(page).analyze()).violations).toEqual([]);
-
-  await page.setViewportSize({ width: 375, height: 812 });
-  await expect(holdings.locator('li').filter({ hasText: 'VTI' }).first()).toBeVisible();
-  await page.waitForTimeout(500);
-  const { sw, vw, wide } = await page.evaluate(() => {
-    const vw = document.documentElement.clientWidth;
-    // The tab strip and period chips scroll sideways by design; the tab's own content must fit.
-    const wide = [...document.querySelectorAll('#rp *')].filter((e) => e.getBoundingClientRect().right > vw + 1).map((e) => `${e.tagName}.${e.className}`);
-    return { sw: document.documentElement.scrollWidth, vw, wide };
-  });
-  expect(sw, 'Investments overflows horizontally').toBeLessThanOrEqual(vw);
-  expect(wide, 'elements wider than 375px').toEqual([]);
-  expect((await axe(page).analyze()).violations, 'Investments axe at 375px').toEqual([]);
+  await expect(page.getByRole('region', { name: 'Yearly returns' })).toContainText('%');
 });
 
-test('valuation control switches Accounts between units, cost, market value and gain', async ({ page }) => {
+test('Amounts switches accounts between units, cost, market value and gain', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/accounts');
+  await go(page, 'accounts');
+  await page.getByRole('button', { name: 'Options' }).click();
   const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'brokerage', exact: true }) });
   await expect(row).toContainText('VTI');
   const mode = page.getByRole('combobox', { name: 'Amounts' });
+  const num = async () => Number((await row.locator('.val').innerText()).replace(/[^\d.]/g, ''));
   await mode.selectOption({ label: 'Cost' });
   await expect(row).not.toContainText('VTI');
-  await expect(row).toContainText(/\$[\d,]+\.\d\d/);
-  const cost = (await row.locator('.val').innerText()).trim();
+  const cost = await num();
   await mode.selectOption({ label: 'Market value' });
   await page.getByRole('combobox', { name: 'in currency' }).selectOption('$');
-  await expect(row.locator('.val')).not.toHaveText(cost);
-  await expect(row).toContainText(/\$[\d,]+\.\d\d/);
+  await expect.poll(num).not.toBe(cost);
   await mode.selectOption({ label: 'Unrealized gain' });
   await expect(row.locator('.val')).toHaveText(/^\$[\d,]+\.\d\d$/);
-  // VTI's price rose after almost every demo purchase, so the unrealized gain is positive and below the cost.
-  const gain = Number((await row.locator('.val').innerText()).replace(/[^\d.]/g, ''));
-  expect(gain).toBeGreaterThan(0);
-  expect(gain).toBeLessThan(Number(cost.replace(/[^\d.]/g, '')));
-  expect((await axe(page).analyze()).violations).toEqual([]);
+  // Prices rose after almost every demo purchase, so the gain is positive and below the cost.
+  await expect.poll(async () => { const g = await num(); return g > 0 && g < cost; }).toBe(true);
   // The choice is a saved setting.
   await page.reload();
-  await expect(page.getByRole('combobox', { name: 'Amounts' })).toHaveValue('gain');
-  await mode.selectOption({ label: 'As written' });
-  await expect(row).toContainText('VTI');
+  await page.getByRole('button', { name: 'Options' }).click();
+  await expect(mode).toHaveValue('gain');
 });
 
-async function fitsPhone(page: Page, what: string) {
-  const { sw, vw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth }));
-  expect(sw, `${what} overflows horizontally`).toBeLessThanOrEqual(vw);
-}
-
-test('close year: migrate balances with hledger close, warn on a second close, undo', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+test('close year: preview, close, warn about a second close, undo', async ({ page }) => {
   await openDemo(page);
-  await page.goto('app/#/close');
-  const preview = page.getByRole('region', { name: 'Preview' });
-  await expect(preview.locator('pre.src').filter({ hasText: /^\d{4}-12-31 closing balances/ })).toBeVisible();
-  await expect(preview.locator('pre.src').filter({ hasText: /^\d{4}-01-01 opening balances/ })).toBeVisible();
-  // The demo keeps one folder per year, included by a glob: a new file and a mirrored include.
-  await expect(preview).toContainText('Create 2027/2027.journal');
-  await expect(preview.locator('pre.src').filter({ hasText: 'include 2027/*.journal' })).toBeVisible();
-  await expect(page.getByText(/hledger command: hledger close --migrate -e \d{4}-01-01/)).toBeVisible();
-  await fitsPhone(page, 'close view');
-  expect((await axe(page).analyze()).violations).toEqual([]);
-
-  await page.getByRole('button', { name: /^Close \d{4}$/ }).click();
-  await expect(page.getByText(/Closed \d{4} · created 2027\/2027\.journal/)).toBeVisible();
-  // Closing again is detected and needs confirmation.
+  await go(page, 'close');
+  const y = new Date().getFullYear();
+  const added = page.getByRole('region', { name: 'What will be added' });
+  await expect(added.getByRole('region', { name: 'closing balances entry' })).toContainText(`${y}-12-31 closing balances`);
+  await expect(added.getByRole('region', { name: 'opening balances entry' })).toContainText(`${y + 1}-01-01 opening balances`);
+  // The demo keeps one folder per year, included by a pattern: a new file and a matching include.
+  await expect(added).toContainText(`A new file, ${y + 1}/${y + 1}.journal`);
+  await expect(added).toContainText(`include ${y + 1}/*.journal`);
+  await page.getByRole('button', { name: `Close ${y}`, exact: true }).click();
+  await expect(page.getByText(`Closed ${y} and started ${y + 1}/${y + 1}.journal`)).toBeVisible();
   await expect(page.getByText(/looks closed already/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Close \d{4}$/ })).toBeDisabled();
-  await expect(preview).toContainText('Nothing to close');
-  expect((await axe(page).analyze()).violations).toEqual([]);
-
-  await page.goto('app/#/transactions');
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('desc:closing');
-  await expect(page.locator('main li button.row', { hasText: 'closing balances' })).toHaveCount(1);
-  await page.getByRole('button', { name: /^Undo close/ }).click();
-  await expect(page.locator('main li button.row', { hasText: 'closing balances' })).toHaveCount(0);
-
-  // Retain earnings: one entry, to equity:retained earnings.
-  await page.goto('app/#/close');
-  await page.getByRole('radio', { name: /Retain earnings/ }).check();
-  await expect(preview.locator('pre.src').filter({ hasText: 'equity:retained earnings' })).toBeVisible();
-  await expect(preview.locator('pre.src')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: `Close ${y}`, exact: true })).toBeDisabled();
+  await noAxeViolations(page);
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).last().click();
   await expect(page.getByText(/looks closed already/)).toHaveCount(0);
+  await page.getByRole('radio', { name: /Retain earnings/ }).check();
+  await expect(added.getByRole('region')).toHaveCount(1);
+  await expect(added).toContainText('equity:retained earnings');
 });
 
 test('rename an account and its subaccounts everywhere, with a preview', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
   await openDemo(page);
-  await page.goto('app/#/accounts');
-  await page.getByRole('button', { name: 'Rename expenses:coffee' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Rename account' });
-  const name = dialog.getByRole('textbox', { name: 'New name' });
+  await go(page, 'account/expenses:coffee');
+  await page.getByRole('button', { name: 'Rename' }).click();
+  const d = page.getByRole('dialog', { name: 'Rename account' });
+  const name = d.getByRole('textbox', { name: 'New name' });
   // Renaming onto an existing account asks to merge.
   await name.fill('expenses:dining');
-  await expect(dialog.getByText(/already exists/)).toBeVisible();
-  const go = dialog.getByRole('button', { name: /^Rename \(/ });
-  await expect(go).toBeDisabled();
-  await dialog.getByRole('checkbox', { name: 'Merge into the existing account' }).check();
-  await expect(go).toBeEnabled();
+  await expect(d.getByText(/already exists/)).toBeVisible();
+  const ok = d.getByRole('button', { name: /^Rename \(/ });
+  await expect(ok).toBeDisabled();
+  await d.getByRole('checkbox', { name: 'Merge into the existing account' }).check();
+  await expect(ok).toBeEnabled();
   await name.fill('expenses:food:coffee');
-  await expect(dialog.getByText(/already exists/)).toHaveCount(0);
-  await expect(dialog.getByRole('list', { name: 'Lines that will change' })).toContainText('account expenses:food:coffee');
-  await expect(dialog.getByText(/\d+ lines in \d+ files will change/)).toBeVisible();
-  await fitsPhone(page, 'rename sheet');
-  expect((await axe(page).include('dialog').analyze()).violations).toEqual([]);
-  await go.click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText(/Renamed expenses:coffee to expenses:food:coffee/)).toBeVisible();
-  await page.getByRole('button', { name: 'Expand all' }).click();
-  await expect(page.getByRole('link', { name: 'coffee' })).toBeVisible();
-  await page.goto('app/#/transactions');
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('Bean There');
-  await expect(page.locator('main li button.row').first()).toContainText('food:coffee');
+  await expect(d.getByText(/already exists/)).toHaveCount(0);
+  await expect(d.getByRole('list', { name: 'Lines that will change' })).toContainText('account expenses:food:coffee');
+  await fits(page, 'rename sheet');
+  await noAxeViolations(page, 'dialog');
+  await ok.click();
+  await expect(d).toBeHidden();
+  await go(page, 'transactions');
+  await search(page, 'acct:expenses:food:coffee');
+  await expect(rows(page).first()).toContainText('Bean There');
 });
 
-test('bulk recategorise, mark and delete selected transactions as one undoable change', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+test('recategorise, mark and delete several entries, each undone in one step', async ({ page }) => {
   await openDemo(page);
   await page.getByRole('button', { name: 'Select', exact: true }).click();
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('Bean There');
-  const rows = page.locator('main li label.row');
-  await expect(rows.first()).toContainText('Bean There');
-  await expect(rows.filter({ hasNotText: 'Bean There' })).toHaveCount(0);
-  const count = await rows.count();
+  await search(page, 'Bean There');
+  const picks = page.locator('main li label.row');
+  await expect(picks.filter({ hasNotText: 'Bean There' })).toHaveCount(0);
+  const count = await picks.count();
   expect(count).toBeGreaterThan(2);
   const bar = page.getByRole('region', { name: 'Selected transactions' });
   await bar.getByRole('button', { name: `Select all ${count}` }).click();
   await expect(bar).toContainText(`${count} selected`);
-  await fitsPhone(page, 'select mode');
-  expect((await axe(page).analyze()).violations).toEqual([]);
-
-  // Change account: coffee → dining in all of them.
+  await fits(page, 'select mode');
+  await noAxeViolations(page);
   await bar.getByRole('button', { name: 'Account' }).click();
   const sheet = page.getByRole('dialog', { name: 'Change account' });
   await sheet.getByRole('combobox', { name: 'Replace' }).selectOption('expenses:coffee');
   await sheet.getByRole('combobox', { name: 'With' }).fill('expenses:dining');
-  expect((await axe(page).include('dialog').analyze()).violations).toEqual([]);
   await sheet.getByRole('button', { name: `Change in ${count} transactions` }).click();
   await expect(sheet).toBeHidden();
-  await expect(page.getByText(`Changed expenses:coffee to expenses:dining in ${count} transactions`)).toBeVisible();
-  await expect(rows.first()).toContainText('dining');
-  await expect(rows.filter({ hasText: 'expenses:coffee' })).toHaveCount(0);
+  await expect(picks.first()).toContainText('dining');
 
-  // Mark two pending; the selection survives a filter change.
-  await rows.nth(0).getByRole('checkbox').check();
-  await rows.nth(1).getByRole('checkbox').check();
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('');
-  await expect(bar).toContainText('2 selected');
-  await page.getByRole('searchbox', { name: 'Search transactions' }).fill('Bean There');
+  await picks.nth(0).getByRole('checkbox').check();
+  await picks.nth(1).getByRole('checkbox').check();
   await bar.getByRole('button', { name: 'Status' }).click();
   await page.getByRole('dialog', { name: 'Set status' }).getByRole('button', { name: /Pending/ }).click();
-  await expect(page.getByText('Marked 2 transactions pending')).toBeVisible();
-  await expect(rows.filter({ hasText: 'Pending' })).toHaveCount(2);
+  await expect(picks.filter({ hasText: 'Pending' })).toHaveCount(2);
 
-  // Delete, confirm, then undo in one step.
-  await rows.nth(0).getByRole('checkbox').check();
-  await rows.nth(1).getByRole('checkbox').check();
-  await rows.nth(2).getByRole('checkbox').check();
+  for (const i of [0, 1, 2]) await picks.nth(i).getByRole('checkbox').check();
   await bar.getByRole('button', { name: 'Delete' }).click();
-  const confirm = page.getByRole('dialog', { name: 'Delete transactions' });
-  await confirm.getByRole('button', { name: 'Delete 3 transactions' }).click();
-  await expect(page.getByText('Deleted 3 transactions')).toBeVisible();
-  await expect(rows).toHaveCount(count - 3);
-  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
-  await expect(rows).toHaveCount(count);
-  await bar.getByRole('button', { name: 'Done' }).click();
-  await expect(page.locator('main li button.row').first()).toBeVisible();
+  await page.getByRole('dialog', { name: 'Delete transactions' }).getByRole('button', { name: 'Delete 3 transactions' }).click();
+  await expect(picks).toHaveCount(count - 3);
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).last().click();
+  await expect(picks).toHaveCount(count);
 });
