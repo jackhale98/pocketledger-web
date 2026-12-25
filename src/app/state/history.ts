@@ -13,12 +13,27 @@ function settled() {
   waiting = [];
   for (const f of run) f();
 }
+
+let step = 0;
+/** Leave the entry of a closed sheet. A busy phone can take seconds: going on before then would let this Back undo the next page. */
+function stepBack(id: string) {
+  const mine = ++step;
+  let tries = 10;
+  goingBack = true;
+  history.back();
+  const check = () => {
+    if (!goingBack || mine !== step) return;
+    if (tries-- > 0 && history.state?.plSheet === id) setTimeout(check, 500);
+    else settled(); // never wait for ever
+  };
+  setTimeout(check, 500);
+}
+
 if (typeof window !== 'undefined')
   window.addEventListener('popstate', () => {
-    if (covered.delete(history.state?.plSheet)) {
-      goingBack = true;
-      history.back();
-    } else if (goingBack) settled();
+    const now: string | undefined = history.state?.plSheet;
+    if (now && covered.delete(now)) stepBack(now);
+    else if (goingBack) settled();
   });
 
 const afterBack = (f: () => void) => (goingBack ? void waiting.push(f) : f());
@@ -46,10 +61,7 @@ export function leaveSheet(id: string): void {
       id,
       timer: setTimeout(() => {
         leaving = null;
-        if (history.state?.plSheet !== id) return;
-        goingBack = true;
-        history.back();
-        setTimeout(() => goingBack && settled(), 500); // never wait for ever
+        if (history.state?.plSheet === id) stepBack(id);
       }, 0),
     };
   });
@@ -60,6 +72,7 @@ export function openPage(hash: string): void {
     if (leaving && history.state?.plSheet === leaving.id) {
       clearTimeout(leaving.timer);
       leaving = null;
+      history.replaceState(null, ''); // the page is no sheet, whatever the browser keeps
       location.replace(hash);
     } else location.hash = hash;
   });

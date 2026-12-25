@@ -187,6 +187,32 @@ test('Back leaves the page at the first press after editing an entry from its sh
   await expect(page).not.toHaveURL(/#\/account\//);
 });
 
+test('a slow step back after a sheet closes does not undo the page change', async ({ page }) => {
+  await page.addInitScript(() => {
+    const back = history.back.bind(history);
+    history.back = () => void setTimeout(back, 1200);
+  });
+  await openFiles(page, { 'main.journal': BANKS });
+  await page.waitForTimeout(2000);
+  await expect(page).toHaveURL(/#\/transactions/);
+  expect(await page.evaluate(() => history.state)).toBeNull();
+});
+
+test('a page opened from a sheet is an ordinary page: Back closes the next sheet on it', async ({ page }) => {
+  await openDemo(page);
+  const dialog = page.getByRole('dialog');
+  await rows(page).first().click();
+  await dialog.locator('.postings a').first().click();
+  await expect(page).toHaveURL(/#\/account\//);
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => history.state)).toBeNull();
+  await page.locator('main li .row').first().click();
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/account\//);
+});
+
 test('an entry’s own sheet and form clear one side at a time', async ({ page }) => {
   await openFiles(page, { 'main.journal': BANKS });
   await rows(page).filter({ hasText: 'Move to savings' }).click();
