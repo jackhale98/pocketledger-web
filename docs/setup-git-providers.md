@@ -29,6 +29,12 @@ Create a **fine-grained** token at
 A classic token with the `repo` scope also works but grants access to all
 your repositories — prefer fine-grained.
 
+**Sharing a journal.** Invite the other person to the repository (Settings →
+Collaborators); each of you then connects with your own token. GitHub does not
+offer fine-grained tokens for a repository that belongs to someone else's
+personal account, so the invited person needs a *classic* token with the `repo`
+scope, or the repository has to belong to an organisation you are both in.
+
 Other hosts (git mode): GitLab — a personal/project access token with
 `read_repository` and `write_repository`; Bitbucket — a repository access
 token with read/write; Codeberg/Gitea — an access token with repository

@@ -6,7 +6,7 @@ Dropbox or GitHub. Implements the frozen contract
 [Renames vs Mycelium](#renames-vs-mycelium)).
 
 ```
- editor ──saveLocal──▶ VaultStore (IndexedDB "pocketledger")
+ editor ──commitFiles──▶ VaultStore (IndexedDB "pocketledger")
                          │  files: text · base · baseRev · dirty · deleted
                          ▼
                VaultSyncEngine.sync(vault, provider)
@@ -63,7 +63,25 @@ A git-mode vault keeps its clone in a separate LightningFS database
 
 ## Local edits and the pending-upload queue
 
-All edits go through `saveLocal(store, vaultId, [{ path, text | null }])`:
+### A save is a difference
+
+Nothing in the app writes "the file as I last saw it". Every save, undo, file
+edit, import, reconciliation and year end is the difference between `base` (the
+files the person was looking at) and `next` (the files they want).
+`app.commitFiles(next, label, { base })` replays that difference onto the files
+as they are *now* (`rebase()` in `src/lib/sync/rebase.ts`), lets hledger check
+the result, and writes it only if the vault still holds exactly the files that
+were checked (`saveIfUnchanged`); otherwise it starts again from the newer ones.
+A sync, a second tab or a text editor can change the journal at any moment
+without a save undoing it. If the same lines changed in both places, nothing is
+written and the person is told.
+
+Undo works the same way: it is the difference from *after* the change to
+*before* it, so it removes that change and nothing that arrived later.
+
+### Records
+
+Below that, edits are recorded with `saveLocal(store, vaultId, [{ path, text | null }])`:
 
 * edit → `text` updated, `dirty = true`, `base`/`baseRev` untouched (they are
   the three-way merge base); editing a file back to exactly `base` clears
@@ -90,7 +108,7 @@ needed, then writes locally and uploads:
 | changed / new | clean or absent | take the remote text |
 | changed | edited | **three-way merge** against `base`: clean → upload the merge; overlapping → `FileConflict` |
 | changed | deleted | remote edit wins (file restored); if the remote text equals `base`, the delete stands |
-| gone | clean | delete locally |
+| gone | clean | delete locally, keeping a copy that Files → "Removed by a sync" can restore |
 | gone | edited | keep the edit, upload as a new file |
 | gone | deleted | forget it |
 | absent | new (never synced) | upload (create-only) |
@@ -99,6 +117,10 @@ Every upload is conditional (`write(path, text, rev)`; `rev = null` means
 "only if absent"). If another device got there first the provider throws
 `RemoteConflict`; the engine keeps the work locally and runs another round
 (up to `maxRetries`, default 2), which merges the newer remote version.
+
+If *none* of the files synced before are on the remote any more (a renamed
+branch, a moved folder), the sync stops with `RemoteGone` and changes nothing on
+this device.
 
 Only paths for which `syncable(path)` holds take part: extensions `.journal
 .hledger .ledger .j .rules .csv .prices` (case-insensitive), not inside a
@@ -120,6 +142,8 @@ survive). Two refinements over plain diff3:
   case of two devices each appending a transaction at the end of the file.
   Disable with `unionInsertions: false`. Not applied when the file has no base
   (two devices created the same new file): that is a conflict.
+* **An entry deleted on one side and edited on the other is a conflict**, not a
+  silent delete.
 
 Overlapping edits produce a `FileConflict`:
 
@@ -144,7 +168,10 @@ so every sync reports it again until resolved. The resolver UI calls
 `engine.resolve(vaultId, conflict, chosenText)`: the chosen text becomes the
 local version and the remote text becomes the new base, so the next sync
 uploads it — or merges it once more if the remote moved on in the meantime.
-`resolve` refuses text that still contains markers.
+`resolve` refuses text that still contains markers, and the resolver has hledger
+check the result first: an entry that doesn't balance is explained, not uploaded.
+In the app each entry is chosen on its own (this device, the other device, or
+both); editing the marked text by hand is still possible.
 
 ### Post-merge validation
 
@@ -155,8 +182,9 @@ transaction, a broken balance assertion). The engine takes a hook:
 new VaultSyncEngine({ store, validate: async (files, vault) => [...] })
 ```
 
-When any three-way merge happened in a round (or the vault is already
-`conflicted`), the engine passes the whole would-be vault (`files`: every
+When any three-way merge happened in a round, when remote changes arrive while
+local ones wait to upload (edits to *different* files can break a balance
+assertion together), or when the vault is already `conflicted`, the engine passes the whole would-be vault (`files`: every
 local file with the round's outcomes applied) to `validate`. If it returns
 errors:
 
@@ -249,6 +277,14 @@ Tokens live in the secrets store (`vault:<id>:dropbox`, JSON
 before expiry and once on a 401. A refused refresh is `RemoteAuthError`
 (sign in again); a network failure is rethrown as is (offline ≠ signed out).
 Setup: [setup-cloud-storage.md](setup-cloud-storage.md).
+
+### Folder on disk
+
+`FolderProvider` (`src/lib/fsa/provider.ts`) is a `SyncProvider` over the File
+System Access API, so a folder follows the same rules as a cloud service: edits
+made in another editor are merged with edits made here, and a stale write is
+refused. After a browser restart the browser may ask for permission again;
+until it is given, edits wait as pending uploads.
 
 ### GitHub, REST mode (no proxy)
 

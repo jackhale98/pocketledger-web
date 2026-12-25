@@ -13,17 +13,26 @@ GitHub, or a folder on disk.
   `acct:food amt:>20`), date and status filters, add / edit / duplicate /
   delete with account & payee autocomplete, a live balance check and the
   inferred amount for a blank posting; edit any transaction as text with live
-  hledger validation; undo.
+  hledger validation; undo. Prices for shares and foreign money, notes, codes
+  and links to receipts have their own place in the form.
 - **Accounts** — the account tree with type filters and "Value in" (`-X`);
   tap through to a running-balance register.
-- **Reports** — net worth, income vs spending, where the money went.
-- **Statements** — balance sheet, income statement, cash flow, by period
-  and interval.
-- **Budget** — `~ monthly` periodic transactions vs actuals, with progress.
-- **CSV import** — your `.csv.rules`, converted by hledger, with a preview and
-  duplicate detection.
+- **Reports** — net worth, income and spending, tables by account, payee or
+  tag, investments with cost, value and gains, forecast and prices.
+- **Statements** — balance sheet, income statement, cash flow, by calendar or
+  tax year and interval, printable and as CSV.
+- **Budget** — `~ monthly` and `~ yearly` rules against what was spent, month by
+  month or for the year, optionally carrying over what is left.
+- **Business and personal** — one journal, two sets of books: a menu shows one,
+  the other or both, in every list and report.
+- **CSV import** — from any bank's file: the columns are worked out for you,
+  each entry gets its category in the preview ("always, for anything containing
+  …" writes the rule), and repeats are recognised. Your own `.csv.rules` work
+  as they are; hledger does the converting.
 - **Reconcile** — tick postings against a statement, mark them cleared, and
-  write a balance assertion.
+  record the balance once nothing is outstanding.
+- **Close a year** — with hledger's own closing entries; statements of a closed
+  year stay readable.
 - **Files, Check, Console** — view and edit journal files, run hledger's
   strict checks, and run read-only hledger commands.
 
@@ -45,8 +54,7 @@ npm test                 # unit, writer fidelity, engine goldens (wasm == native
 npm run build && npm run test:e2e
 ```
 
-Layout and contracts: [BUILD_PLAN.md](BUILD_PLAN.md) (if present),
-[docs/ENGINE.md](docs/ENGINE.md), [docs/WRITER.md](docs/WRITER.md),
+Layout and contracts: [docs/ENGINE.md](docs/ENGINE.md), [docs/WRITER.md](docs/WRITER.md),
 [docs/SYNC.md](docs/SYNC.md), [docs/DECISIONS.md](docs/DECISIONS.md).
 
 Deploys to GitHub Pages from `main` (`.github/workflows/pages.yml`). Set

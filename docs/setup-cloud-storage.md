@@ -12,10 +12,13 @@ only to Dropbox.
 2. **Scoped access**.
 3. Access type:
    * **App folder** — PocketLedger sees only `/Apps/<your app name>/`.
-     Safest; vault folders are then relative to that (use `""` or
-     `/Finance` inside it).
+     Safest for one person; vault folders are then relative to that (use
+     `""` or `/Finance` inside it). Dropbox does **not** let an app folder be
+     shared with another account.
    * **Full Dropbox** — needed if your journals already live elsewhere in
-     Dropbox (e.g. `/Documents/Finance`).
+     Dropbox (e.g. `/Documents/Finance`), or if two people are to use one
+     journal through a shared Dropbox folder: each signs in with their own
+     account and chooses the shared folder.
 4. Name it (e.g. "PocketLedger – yourname").
 
 ## 2. Permissions
@@ -34,7 +37,8 @@ Changing permissions later requires signing in again.
 On the **Settings** tab, under *OAuth 2 → Redirect URIs*, add the callback
 page of every place the app runs, exactly (trailing slash included):
 
-* `https://<your site>/auth/callback/`
+* `https://<your site>/auth/callback/` (for GitHub Pages this includes the
+  repository name, e.g. `https://you.github.io/pocketledger-web/auth/callback/`)
 * `http://localhost:4321/auth/callback/` (development)
 
 Leave *Allow public clients (Implicit Grant & PKCE)* **on** — PocketLedger
@@ -67,8 +71,9 @@ deployment apply for *production* status on the app's Settings tab.
 * Edits are saved locally first and uploaded shortly after (2 s after the
   last save), when the device comes back online, and on a periodic check
   (every minute, slowing to every 5 minutes while nothing changes).
-* Changes made on two devices are merged line by line; edits to the same
-  lines become a conflict for you to resolve. A merge that makes the journal
+* Changes made on two devices are merged; two versions of the same entry are
+  shown side by side for you to choose from. A file deleted on another device
+  can be restored from Files. A merge that makes the journal
   invalid (`hledger check` fails) is kept locally but not uploaded until you
   fix it.
 

@@ -1,7 +1,8 @@
 # Decisions
 
-ADR-style log. Each entry: context, decision, consequences. Deviations from
-BUILD_PLAN.md are marked **(deviation)**.
+ADR-style log. Each entry: context, decision, consequences. "§" numbers and
+**(deviation)** refer to the original build plan, which is not in this repository.
+Where a later entry changes an earlier one, the later one holds.
 
 ## D-001 Engine: reactor (Option B) preferred, CLI (Option A) as fallback
 
@@ -262,3 +263,68 @@ bond fund (BND) with monthly prices, VTI dividends, and a euro cash account
 funded by a currency exchange and spent at its cost (`-18,40 EUR @ $1.11`), so
 every valuation mode is in dollars and no account goes negative. Investment
 returns skip cash accounts (type C), where IRR is rarely meaningful.
+
+## D-026 Saves are differences, not files
+
+**Context.** Saves used to write whole files as the page last saw them. A sync, a
+second tab or another editor finishing in between could be undone by the next
+save, by Undo or by a long edit in the Files view, and the loss then synced.
+
+**Decision.** Every change carries the files it was based on; `rebase()` replays
+the difference onto the newest stored files, hledger validates that result, and
+it is written only if the store still holds what was validated. Overlapping
+changes are refused with an explanation. One queue (`app.exclusive()`) runs
+saves and syncs one at a time. See [SYNC.md](SYNC.md#a-save-is-a-difference).
+
+**Consequences.** Undo removes one change and nothing that came later. Folder
+vaults became a `SyncProvider`, so the same rules protect them.
+
+## D-027 Reconciliation clears one account's side (replaces D-013)
+
+Ticked *postings* get `*`, not the whole transaction: the other side belongs to
+another statement. The balance is written as an assertion only when nothing up to
+the statement date is outstanding, because hledger asserts the account's whole
+balance and an uncashed cheque would make every later save fail.
+
+## D-028 Year-end closing entries stay out of the statements
+
+`hledger close` moves balances out on the last day of the year, which empties that
+year's balance sheet and income statement. Statements and budgets therefore leave
+out entries hledger tagged itself (`retain:` for income and spending, `clopen:` for
+balances). The tax or financial year can start on any day (Settings); presets,
+statements and Close year follow it.
+
+## D-029 Two sets of books in one journal
+
+"Business and personal" is a query, not a second journal: accounts whose name has
+a chosen word, or entries with that tag, are one set and everything else is the
+other. `scoped()` (`src/app/lib/books.ts`) adds the query to every report, so all
+views agree. An account without the word, such as a checking account used for both,
+counts as the other side: income statements are right either way, but a balance
+sheet per side needs separate accounts for each.
+
+## D-030 Budget lines and carry-over
+
+hledger's budget report includes a child's goal in its parent. Totals are taken
+from hledger's own total row, and a parent that has goals of its own is shown with
+its children underneath, so nothing is counted twice. "Carry over" adds what was
+left (or overspent) since a chosen month; it is arithmetic on hledger's monthly
+report and is not written to the journal.
+
+## D-031 Categorising during import
+
+Choosing a category in the preview either sets that one entry or adds an `if` rule
+to the rules file; hledger then converts the file again, so the preview is always
+hledger's own reading. Rules files are remembered by the CSV's header line, and a
+file with no rules gets a first draft from its columns (`guessRules`). Repeats are
+counted: two equal coffees on one day are one repeat if the journal has one.
+Entries are added from hledger's own text, so statement balances, costs and notes
+from the rules are kept.
+
+## D-032 Look: a ledger, not a dashboard
+
+IBM Plex Sans with aligned figures, ruled rows instead of cards, black on white (or
+the reverse) with one highlighter yellow for "look here", green and red only for
+money in and trouble. Accounts show the shortest name that is unique; the full name
+is a setting and in every tooltip. Charts use the text colour first and a second
+hue only when there are two things to tell apart.

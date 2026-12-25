@@ -30,6 +30,7 @@ pinned artifact, hledger-anywhere's `hledger-wasm/` directory). See
 | node-diff3 | 3.2 | MIT |
 | buffer | 6.0 | MIT |
 | Lucide icons (paths adapted inline in `Icon.svelte`) | — | ISC |
+| IBM Plex Sans (font files from `@fontsource/ibm-plex-sans`), © IBM Corp. | 5.3 | OFL-1.1 |
 
 Build-time tools (Astro, Vite, TypeScript, Vitest, Playwright) are not
 shipped to the browser.
