@@ -707,7 +707,7 @@
   /* Sheet form */
   .mode { display: flex; gap: 6px 20px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
   .target { margin-left: auto; min-width: 0; font-size: var(--fs-xs); }
-  .target select { min-height: 34px; padding: 4px 8px; font-size: var(--fs-s); max-width: 220px; }
+  .target select { --h: 34px; padding-inline: 8px; font-size: var(--fs-s); max-width: 220px; }
   .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   legend { margin-bottom: 2px; }

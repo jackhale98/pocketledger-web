@@ -7,11 +7,12 @@
 import type { Status, Txn, VaultSnapshot } from '../contracts/engine';
 import { draftFromTxn, planDelete, planEdit, apply } from './writer';
 import { accountNameProblem } from './rename';
+import { markAll } from './status';
 
 export type BulkAction =
   /** Replace account `from` (exactly; not its subaccounts) with `to` in the transactions' postings. */
   | { kind: 'account'; from: string; to: string }
-  /** Set the transaction header's status: '*' cleared, '!' pending, '' unmarked. */
+  /** Set the mark of whole transactions, every line of them: '*' cleared, '!' pending, '' unmarked. */
   | { kind: 'status'; status: Status }
   | { kind: 'delete' };
 
@@ -62,7 +63,7 @@ export function planBulk(files: Record<string, string>, rootFile: string, txns: 
     if (action.kind === 'delete') patches = planDelete(snap, txn);
     else {
       const d = draftFromTxn(txn, snap);
-      if (action.kind === 'status') patches = planEdit(snap, txn, { ...d, status: action.status });
+      if (action.kind === 'status') patches = planEdit(snap, txn, markAll(d, action.status));
       else
         patches = planEdit(snap, txn, {
           ...d,

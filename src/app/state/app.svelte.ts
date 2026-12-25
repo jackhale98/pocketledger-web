@@ -121,6 +121,12 @@ export class AppState {
 
   private names = $derived.by(() => shortNames(this.accounts.filter((a) => a.used || a.declared).map((a) => a.name)));
   /** An account's plain name ("groceries"), or its full name when the person prefers that. */
+  private types = $derived(new Map(this.accounts.map((a) => [a.name, a.type])));
+  /** Is there a statement to check this account against (a bank, a card, cash, a loan)? */
+  onStatement = (account: string): boolean => {
+    const type = this.types.get(account);
+    return type ? 'ACL'.includes(type) : /^(assets?|liabilit(y|ies)|debts?)(:|$)/i.test(account);
+  };
   short(account: string): string {
     return settings.v.fullNames ? account : (this.names.get(account) ?? account.split(':').pop()!);
   }
@@ -244,6 +250,14 @@ export class AppState {
     if (!this.store) return;
     const rec = await this.store.getVault(id);
     await this.store.deleteVault(id);
+    // Figures typed but not saved, which hold parts of the journal too.
+    for (const what of ['draft', 'reconcile', 'book']) {
+      try {
+        localStorage.removeItem(`pl:${what}:${id}`);
+      } catch {
+        /* storage is off: nothing was kept */
+      }
+    }
     // A git vault also has a clone in its own database.
     if (rec?.remote?.kind === 'github' && rec.remote.transport === 'git') await import('$lib/git/browser').then((g) => g.destroyGitWorkspace(id)).catch(() => {});
     await this.refreshVaults();
@@ -524,8 +538,8 @@ export class AppState {
     return this.commitFiles(writer.apply(from, plan(makeSnapshot(from, this.vault!.rootFile))), label, { base: from });
   }
 
-  async editTxn(txn: Txn, draft: TxnDraft, from = this.files) {
-    await this.planOn(from, (snap) => writer.planEdit(snap, txn, draft), `edit “${draft.description}”`);
+  async editTxn(txn: Txn, draft: TxnDraft, from = this.files, label = `edit “${draft.description}”`) {
+    await this.planOn(from, (snap) => writer.planEdit(snap, txn, draft), label);
   }
 
   async replaceTxnText(txn: Txn, text: string, from = this.files) {

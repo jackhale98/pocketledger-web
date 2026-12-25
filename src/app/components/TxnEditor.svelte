@@ -5,6 +5,7 @@
   import type { AmountStyle } from '$lib/contracts/amount';
   import { draftFromText, writer } from '$lib/journal/writer';
   import { dec, formatAmount, styleFor } from '$lib/engine/decimal';
+  import { entryMark, markOf, setMarks } from '$lib/journal/status';
   import { splitDescription } from '../lib/names';
   import { makeSnapshot } from '$lib/vault';
   import { app, SaveError } from '../state/app.svelte';
@@ -387,6 +388,16 @@
     return () => (on = false);
   });
 
+  const half = $derived(entryMark({ status, postings: rows.filter((r) => r.account.trim()).map((r) => ({ account: r.account.trim(), status: r.keep.status ?? '' })) }, app.onStatement) === 'part');
+  const withMark = (keep: Row['keep'], s: Status | undefined): Row['keep'] => {
+    const { status: _s, ...rest } = keep;
+    return s ? { ...rest, status: s } : rest;
+  };
+  function markLine(i: number, cleared: boolean) {
+    const d = setMarks({ status, postings: rows.map((r) => ({ account: r.account.trim(), status: r.keep.status ?? '' })) }, [i], cleared ? '*' : '', app.onStatement);
+    status = d.status;
+    rows.forEach((r, k) => (r.keep = withMark(r.keep, d.postings[k]!.status)));
+  }
   function flipSign(i: number) {
     const r = rows[i]!;
     const v = r.amount.trim();
@@ -432,7 +443,7 @@
       <div class="row2">
         <label class="field"><span>Date</span><input class="input" type="date" bind:value={date} required /></label>
         <label class="field"><span>Status</span>
-          <select class="input" bind:value={status}><option value="">Unmarked</option><option value="!">Pending</option><option value="*">Cleared</option></select>
+          <select class="input" bind:value={status} onchange={() => rows.forEach((r) => (r.keep = withMark(r.keep, '')))}><option value="">{half ? 'Partly cleared' : 'Not cleared'}</option><option value="!">Pending</option><option value="*">Cleared</option></select>
         </label>
       </div>
 
@@ -471,6 +482,10 @@
                 <label class="sr-only" for="note-{r.key}">Note for posting {i + 1}</label>
                 <input id="note-{r.key}" class="input pnote" bind:value={r.note} placeholder="Note" />
               {:else}<button type="button" class="link" onclick={() => (r.showNote = true)}>Note</button>{/if}
+              {#if isEdit && (app.onStatement(r.account.trim()) || r.keep.status)}
+                {@const m = markOf(status, r.keep.status)}
+                <label class="mark"><input type="checkbox" checked={m === '*'} onchange={(e) => markLine(i, e.currentTarget.checked)} aria-label="Cleared: {r.account}" /> {#if m === '!'}<mark>Pending</mark>{:else}Cleared{/if}</label>
+              {/if}
             </div>
           </div>
         {/each}
@@ -517,7 +532,7 @@
   .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .mode { display: flex; gap: 6px 20px; align-items: center; flex-wrap: wrap; }
   .target { margin-left: auto; min-width: 0; }
-  .target select { min-height: 36px; padding: 4px 8px; font-size: var(--fs-s); max-width: 220px; }
+  .target select { --h: 36px; padding-inline: 8px; font-size: var(--fs-s); max-width: 220px; }
   .restored { font-size: var(--fs-s); }
   .restored .link { display: inline; }
   .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 12px; }
@@ -531,8 +546,9 @@
   .comm { width: 3.6rem; padding: 9px 4px; text-align: center; }
   .extras { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
   .extras .link { font-weight: 400; color: var(--text-3); min-height: 32px; }
+  .mark { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: var(--fs-s); color: var(--text-2); }
   .price { display: grid; grid-template-columns: auto minmax(0, 8rem); gap: 4px; }
-  .price .input, .pnote { min-height: 38px; padding: 6px 9px; font-size: var(--fs-s); }
+  .price .input, .pnote { --h: 38px; padding-inline: 9px; font-size: var(--fs-s); }
   .pnote { flex: 1 1 11rem; }
   .under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
   .why { flex: 1 1 100%; font-size: var(--fs-s); }

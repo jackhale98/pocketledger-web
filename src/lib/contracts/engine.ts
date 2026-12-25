@@ -70,6 +70,8 @@ export interface QueryOpts {
   date2?: boolean;
   /** Show accounts with zero balances too (-E). */
   empty?: boolean;
+  /** Balances only: how many postings, instead of their amounts (--count). */
+  count?: boolean;
   /** Balance accumulation for multi-period reports. */
   accumulation?: 'change' | 'cumulative' | 'historical';
 }

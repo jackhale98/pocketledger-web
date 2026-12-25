@@ -29,8 +29,10 @@ GitHub, or a folder on disk.
   each entry gets its category in the preview ("always, for anything containing
   …" writes the rule), and repeats are recognised. Your own `.csv.rules` work
   as they are; hledger does the converting.
-- **Reconcile** — tick postings against a statement, mark them cleared, and
-  record the balance once nothing is outstanding.
+- **Clear and reconcile** — tick entries off in an account's own list, or work
+  through a statement: it says what is left to find, points at the entries that
+  would make it match, keeps your place, and records the balance once nothing is
+  outstanding.
 - **Close a year** — with hledger's own closing entries; statements of a closed
   year stay readable.
 - **Files, Check, Console** — view and edit journal files, run hledger's

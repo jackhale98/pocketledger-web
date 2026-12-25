@@ -292,7 +292,7 @@
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 14px 0; }
   .check { display: inline-flex; align-items: center; gap: 10px; font-size: var(--fs-s); min-height: var(--tap); }
   .since { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-s); }
-  .since .input { width: auto; min-height: 38px; height: max(38px, 1.4em + 10px); padding: 0 8px; }
+  .since .input { width: auto; --h: 38px; padding-inline: 8px; }
   .acts { display: flex; gap: 20px; margin-left: auto; }
   .hist { min-width: 0; padding-top: 8px; }
 </style>

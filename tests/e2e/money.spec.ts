@@ -27,9 +27,117 @@ test('reconcile with a cheque outstanding, and two identical coffees', async ({ 
   await expect(page.getByText('2 cleared in checking')).toBeVisible();
   await expect(list).toHaveCount(2);
   const text = await source(page, 'main.journal');
-  // Only this account's side of each entry is marked, and the outstanding cheque blocks no save.
-  expect(text.match(/\* assets:checking/g)).toHaveLength(2);
+  // Entries whose only statement is this one are cleared, and the outstanding cheque blocks no save.
+  expect(text).toContain('2026-01-05 * Shop');
+  expect(text.match(/2026-01-08 (\* )?Coffee/g)!.sort()).toEqual(['2026-01-08 * Coffee', '2026-01-08 Coffee']);
+  expect(text).toContain('2026-01-06 Cheque');
   expect(text).not.toContain('Reconciled');
+});
+
+const BANKS = [
+  '2026-01-01 * Opening\n    assets:checking   $1000\n    assets:savings   $500\n    equity:opening\n',
+  '2026-01-05 Shop\n    expenses:food   $30\n    assets:checking\n',
+  '2026-01-06 Move to savings\n    assets:savings   $200\n    assets:checking\n',
+  '2026-01-07 ! Dinner\n    expenses:food   $45\n    liabilities:card\n',
+  '2026-01-08 Books\n    expenses:books   $12\n    liabilities:card\n',
+].join('\n');
+
+test('entries are ticked off in the account’s own list', async ({ page }) => {
+  await openFiles(page, { 'main.journal': BANKS });
+  await go(page, 'account/assets:checking');
+  const tick = (name: string | RegExp) => page.locator('main').getByRole('checkbox', { name });
+  await expect(tick(/Opening/)).toBeChecked();
+  await expect(tick(/Shop/)).not.toBeChecked();
+  await expect(page.getByText('Cleared: $1,000, 2 still to clear')).toBeVisible();
+  // Two quick taps are both kept, also while the first is being saved.
+  await tick(/Shop/).click();
+  await tick(/Move to savings/).click();
+  await expect(tick(/Shop/)).toBeChecked();
+  await expect(tick(/Move to savings/)).toBeChecked();
+  await noAxeViolations(page);
+  await expect(page.getByText('still to clear')).toHaveCount(0);
+  await expect.poll(() => source(page, 'main.journal')).toMatch(/2026-01-05 \* Shop[\s\S]*2026-01-06 Move to savings\n {4}assets:savings +\$200\n {4}\* assets:checking/);
+  // The other bank still has its side of the transfer to check; then the entry is cleared as a whole.
+  await go(page, 'account/assets:savings');
+  await expect(tick(/Move to savings/)).not.toBeChecked();
+  await tick(/Move to savings/).click();
+  await expect.poll(() => source(page, 'main.journal')).toMatch(/2026-01-06 \* Move to savings\n {4}assets:savings +\$200\n {4}assets:checking/);
+  // A tick taken off can be put back.
+  await go(page, 'account/assets:checking');
+  await tick(/Shop/).click();
+  await expect(tick(/Shop/)).not.toBeChecked();
+  await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+  await expect(tick(/Shop/)).toBeChecked();
+  // Categories have no statement, so nothing to tick.
+  await go(page, 'account/expenses:food');
+  await expect(rows(page).first()).toBeVisible();
+  await expect(page.locator('main').getByRole('checkbox')).toHaveCount(0);
+});
+
+test('reconcile: choose the account, leave and come back, and be told what is missing', async ({ page }) => {
+  await openFiles(page, { 'main.journal': BANKS });
+  await go(page, 'reconcile');
+  const todo = page.getByRole('region', { name: 'To check' });
+  await expect(todo.getByRole('link', { name: /checking.*2 to check/ })).toBeVisible();
+  await expect(todo.getByRole('link', { name: /card.*2 to check/ })).toBeVisible();
+  await noAxeViolations(page);
+  await fits(page, 'reconcile accounts');
+  await todo.getByRole('link', { name: /card/ }).click();
+  await page.getByLabel('Statement date').fill('2026-01-31');
+  // A card's statement says what is owed, without a minus sign.
+  await page.getByLabel('Owed on the statement').fill('45');
+  const bar = page.locator('.finish');
+  await expect(bar).toContainText('Dinner (Jan 7) is for exactly that.');
+  await bar.getByRole('button', { name: 'Tick it' }).click();
+  await expect(bar).toContainText('Matches');
+  await expect(bar).toContainText('Cleared and ticked $45 owed');
+  // The phone throws the page away while the bank's app is open: nothing is lost.
+  await page.reload();
+  await expect(bar).toContainText('Matches', { timeout: 30_000 });
+  await expect(page.getByLabel('Statement date')).toHaveValue('2026-01-31');
+  await go(page, 'reconcile');
+  await expect(todo.getByRole('link', { name: /card.*Started/ })).toBeVisible();
+  await todo.getByRole('link', { name: /card/ }).click();
+  await page.getByLabel('Owed on the statement').fill('57');
+  await bar.getByRole('button', { name: 'Tick it' }).click();
+  await bar.getByRole('button', { name: 'Mark 2 cleared' }).click();
+  await expect(page.getByText('2 cleared in card')).toBeVisible();
+  const text = await source(page, 'main.journal');
+  expect(text).toMatch(/2026-01-07 \* Dinner[\s\S]*2026-01-08 \* Books/);
+  expect(text).toMatch(/2026-01-31 \* Reconciled with statement\n {4}liabilities:card +\$0 = -\$57\n/);
+  // Something on the statement that was never entered: its side is filled in.
+  await go(page, 'reconcile?account=assets:checking');
+  await page.getByLabel('Statement date').fill('2026-01-31');
+  await page.getByRole('button', { name: 'Tick all' }).click();
+  await page.getByLabel('Balance on the statement').fill('760');
+  await expect(bar).toContainText('$10 too much');
+  await page.getByRole('button', { name: 'Add an entry that’s missing' }).click();
+  const form = page.getByRole('dialog', { name: 'New transaction' });
+  await expect(form.getByRole('combobox', { name: 'Account 2' })).toHaveValue('assets:checking');
+  await expect(form.getByRole('textbox', { name: 'Amount 2' })).toHaveValue('-10');
+});
+
+test('an entry’s own sheet and form clear one side at a time', async ({ page }) => {
+  await openFiles(page, { 'main.journal': BANKS });
+  await rows(page).filter({ hasText: 'Move to savings' }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toContainText('Not cleared');
+  await sheet.getByRole('checkbox', { name: 'Cleared: assets:checking' }).click();
+  await expect(sheet).toContainText('Partly cleared');
+  await expect(sheet.getByRole('checkbox', { name: 'Cleared: assets:savings' })).not.toBeChecked();
+  await sheet.getByRole('button', { name: 'Edit', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Edit' });
+  await expect(form.getByRole('checkbox', { name: 'Cleared: assets:checking' })).toBeChecked();
+  await form.getByRole('checkbox', { name: 'Cleared: assets:savings' }).check();
+  await expect(form.getByLabel('Status')).toHaveValue('*');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toBeHidden();
+  expect(await source(page, 'main.journal')).toMatch(/2026-01-06 \* Move to savings\n {4}assets:savings +\$200\n {4}assets:checking/);
+  await go(page, 'transactions');
+  await rows(page).filter({ hasText: 'Dinner' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Mark cleared' }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Mark cleared' })).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByRole('checkbox', { checked: true })).toHaveCount(2);
 });
 
 test('reconcile records the balance when nothing is outstanding, with cents and a decimal comma', async ({ page }) => {
@@ -303,6 +411,16 @@ test('filters and order reach the whole of a large journal, not only the part on
   await page.getByLabel('Status').selectOption({ label: 'Any' });
   await page.getByLabel('Order').selectOption({ label: 'Oldest first' });
   await expect(rows(page).first()).toContainText('Entry 0');
+  // Older entries' ticks are right too, though only the newest are held in memory.
+  await go(page, 'account/assets:checking');
+  await page.getByRole('button', { name: /^Show entries before/ }).or(page.getByRole('button', { name: 'Show more' })).first().waitFor();
+  while (!(await page.getByText('Old and pending').count())) await page.getByRole('button', { name: /^Show (entries before|more)/ }).click();
+  const old = page.locator('main li', { hasText: 'Old and pending' });
+  await expect(old.getByRole('checkbox')).not.toBeChecked();
+  await expect(page.locator('main').getByRole('checkbox', { checked: false })).toHaveCount(1);
+  await old.getByRole('checkbox').click();
+  await expect(old.getByRole('checkbox')).toBeChecked();
+  await expect.poll(() => source(page, 'main.journal')).toContain('* Old and pending');
 });
 
 test('money out and where it went add up to the same, whatever prices did', async ({ page }) => {

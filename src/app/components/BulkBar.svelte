@@ -79,7 +79,7 @@
   const STATUS: { status: Status; label: string; verb: string }[] = [
     { status: '*', label: 'Cleared', verb: 'cleared' },
     { status: '!', label: 'Pending', verb: 'pending' },
-    { status: '', label: 'Unmarked', verb: 'unmarked' },
+    { status: '', label: 'Not cleared', verb: 'not cleared' },
   ];
   const setStatus = (s: (typeof STATUS)[number]) => run({ kind: 'status', status: s.status }, `mark ${n(sel.size)} ${s.verb}`, (k) => `Marked ${n(k)} ${s.verb}`);
   const remove = () => run({ kind: 'delete' }, `delete ${n(sel.size)}`, (k) => `Deleted ${n(k)}`);
@@ -120,7 +120,7 @@
       <p class="muted">Postings to exactly <code>{from}</code> (not its subaccounts) in {n(usingFrom)} of the {n(sel.size)} selected. Amounts and everything else stay as written.</p>
     </div>
   {:else if mode === 'status'}
-    <p class="muted">Set the status mark on the {n(sel.size)} selected (the transaction line, not individual postings).</p>
+    <p class="muted">Mark the {n(sel.size)} selected, every line of {sel.size === 1 ? 'it' : 'them'}.</p>
     <div class="stat">
       {#each STATUS as s (s.status)}
         <button class="btn" type="button" disabled={busy} onclick={() => setStatus(s)}>{s.status ? `${s.status} ` : ''}{s.label}</button>

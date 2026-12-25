@@ -283,7 +283,7 @@ saves and syncs one at a time. See [SYNC.md](SYNC.md#a-save-is-a-difference).
 **Consequences.** Undo removes one change and nothing that came later. Folder
 vaults became a `SyncProvider`, so the same rules protect them.
 
-## D-027 Reconciliation clears one account's side (replaces D-013)
+## D-027 Reconciliation clears one account's side (replaces D-013; refined by D-036)
 
 Ticked *postings* get `*`, not the whole transaction: the other side belongs to
 another statement. The balance is written as an assertion only when nothing up to
@@ -402,3 +402,24 @@ all and, new, 200 KB for what opening the app loads; `npm run size` checks both.
 The git library (73 KB) is only for repositories reached through a proxy. It used
 to load at every start, because `$lib/git`'s index re-exports it; the app now
 imports the modules it needs directly, and start went from 255 KB to 183 KB.
+
+## D-036 An entry is cleared when its statement accounts are
+
+**Context.** Since D-027 only the ticked posting got `*`. For a transfer that is
+right, since the other bank has its own statement. But a grocery bill has one
+statement, the bank's, and it stayed "unmarked" (or even "pending") in every list
+and report after it had been reconciled.
+
+**Decision.** Accounts of type `A`, `C` and `L` have statements; others don't.
+Once every posting to such an account carries the same mark, the transaction does,
+and its postings carry none (`src/lib/journal/status.ts`). Until then each posting
+keeps its own. A posting on a statement account never changes what it counts as
+unless it was ticked. The same rule serves an account's list, Reconcile, the entry
+sheet and the form.
+
+**Consequences.** `-C` reports now include the category side of a reconciled
+entry. Older entries with only a posting marked are shown by what they amount to,
+and their text is left alone until they are ticked again. Reconcile keeps
+unfinished ticks in the browser's storage on this device, as unfinished entries
+are, and deletes them with the journal. Statements of liabilities are read as
+amounts owed.

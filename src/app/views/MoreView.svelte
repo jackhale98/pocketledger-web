@@ -9,7 +9,7 @@
     statements: 'Balance sheet, income statement, cash flow',
     recurring: 'Rent, salary, goals: what repeats',
     import: 'Bring in a bank file and sort it',
-    reconcile: 'Tick off entries against a statement',
+    reconcile: 'Check an account against its statement',
     close: 'Closing entries at year end',
     files: 'The journal itself, as text',
     check: 'hledger’s stricter checks',

@@ -224,22 +224,21 @@ test('search takes plain words, including "and"', async ({ page }) => {
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('reconciling clears only this account’s side of an entry', async ({ page }) => {
+test('reconciling a card clears the entry, and needs no balance to do it', async ({ page }) => {
   await openDemo(page);
   await go(page, 'reconcile?account=liabilities:credit%20card');
   const row = page.locator('main li', { hasText: 'Bookshop' });
   await row.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Mark 1 cleared' }).click();
-  await page.getByRole('button', { name: 'Clear 1 anyway' }).click();
   await expect(page.getByText('1 cleared in credit card')).toBeVisible();
   await go(page, 'transactions');
   await search(page, 'Bookshop');
   await rows(page).filter({ hasText: 'Bookshop' }).first().click();
   await page.getByRole('button', { name: 'Show text' }).click();
   const code = page.getByRole('dialog').locator('pre.src');
-  // The entry keeps its pending mark; only the card posting gets "*".
-  await expect(code).toContainText(/! Bookshop \| Birthday gift/);
-  await expect(code).toContainText(/\* liabilities:credit card/);
+  // The card is the only side with a statement, so the pending entry as a whole is cleared.
+  await expect(code).toContainText(/\* Bookshop \| Birthday gift/);
+  await expect(code).not.toContainText(/[*!] (liabilities|expenses)/);
 });
 
 test('editing in the form keeps a second date', async ({ page }) => {

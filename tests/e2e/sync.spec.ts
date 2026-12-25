@@ -44,6 +44,26 @@ test('undo takes back only this device’s change', async ({ page }) => {
   expect(gh.has('PARTNER')).toBe(true);
 });
 
+test('entries another device adds don’t disturb a reconciliation, or what gets ticked', async ({ page }) => {
+  const gh = await connected(page);
+  await go(page, 'reconcile?account=assets:checking');
+  const list = page.getByRole('region', { name: 'Not yet cleared' }).getByRole('listitem');
+  await list.filter({ hasText: 'Coffee' }).getByRole('checkbox').check();
+  // hledger reads this file first, so every entry after it gets another number.
+  gh.files.set('b.journal', `2026-12-01 PARTNER first\n    expenses:food   $80\n    assets:checking\n\n${COFFEE}`);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(list.filter({ hasText: 'PARTNER first' })).toBeVisible({ timeout: 20_000 });
+  await expect(list).toHaveCount(4);
+  await expect(list.filter({ hasText: 'Coffee' }).getByRole('checkbox')).toBeChecked();
+  await page.getByRole('button', { name: 'Mark 1 cleared' }).click();
+  await expect.poll(() => gh.has('2026-12-03 * Coffee'), { timeout: 20_000 }).toBe(true);
+  await go(page, 'account/assets:checking');
+  await page.locator('main').getByRole('checkbox', { name: /Shared rent/ }).click();
+  await expect.poll(() => gh.has('2026-12-02 * Shared rent'), { timeout: 20_000 }).toBe(true);
+  expect(gh.has('* PARTNER')).toBe(false);
+  expect(gh.has('* Opening')).toBe(false);
+});
+
 test('the file editor saves only what was typed, over a newer file', async ({ page }) => {
   const gh = await connected(page);
   await go(page, 'files/main.journal');

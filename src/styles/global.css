@@ -212,8 +212,9 @@ legend { padding: 0; }
    stick out and stand taller than their neighbours, with centred text (WebKit bug 301648). Only `appearance: none`
    turns that off; without a height for the value an empty field would then collapse (bug 198959). */
 input[type='date'], input[type='month'], input[type='search'] { -webkit-appearance: none; appearance: none; }
-/* An exact height: browsers pad the parts inside a date field differently. */
-input[type='date'].input, input[type='month'].input { height: max(var(--tap), 1.4em + 20px); padding-block: 0; }
+/* One exact height for every single-line field (`--h` for a smaller one): browsers pad menus and the parts of a
+   date field each in their own way, so padding alone leaves neighbours a few pixels apart. */
+input.input, select.input { height: max(var(--h, var(--tap)), 1.4em + 10px); min-height: 0; padding-block: 0; }
 .input::-webkit-date-and-time-value { margin: 0; min-height: 1.4em; text-align: start; }
 .input::placeholder { color: var(--text-3); opacity: 1; }
 .input:focus { outline: 2px solid var(--focus); outline-offset: -1px; }

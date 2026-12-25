@@ -36,9 +36,9 @@
 <style>
   .vi { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); font-weight: 600; flex-wrap: wrap; min-width: 0; }
   .one { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
-  select { min-height: 34px; padding: 4px 8px; width: auto; max-width: 11rem; font-size: var(--fs-s); }
+  select { --h: 34px; padding-inline: 8px; width: auto; max-width: 11rem; font-size: var(--fs-s); }
   .stacked { display: contents; }
   .stacked .one { display: grid; gap: 5px; }
   .stacked label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
-  .stacked select { min-height: var(--tap); padding: 9px 11px; width: 100%; max-width: none; font-size: var(--fs); font-weight: 400; color: var(--text); }
+  .stacked select { --h: var(--tap); padding-inline: 11px; width: 100%; max-width: none; font-size: var(--fs); font-weight: 400; color: var(--text); }
 </style>

@@ -96,6 +96,7 @@
   <div class="controls options">
     <ValueIn />
     <label class="check"><input type="checkbox" bind:checked={v.showZero} /> Show empty accounts</label>
+    <a class="link" href={href('reconcile')}>Reconcile</a>
     <button class="link" type="button" onclick={() => (v.collapsed = new Set())}>Open all</button>
     <button class="link" type="button" onclick={() => (v.collapsed = new Set(parents))}>Close all</button>
   </div>
@@ -134,7 +135,7 @@
   .controls { display: flex; flex-wrap: wrap; gap: 0 clamp(10px, 2.6vw, 20px); align-items: center; }
   .controls + .controls { padding: 4px 0 8px; }
   .options { gap: 6px 20px; }
-  .find { flex: 1 1 9rem; max-width: 20rem; min-height: 40px; padding: 6px 10px; }
+  .find { flex: 1 1 9rem; max-width: 20rem; --h: 40px; padding-inline: 10px; }
   .check { display: inline-flex; gap: 8px; align-items: center; font-size: var(--fs-s); min-height: 40px; }
   .node { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; padding: 3px 0 3px calc(var(--indent, 0) * 16px); border-bottom: 1px solid var(--border); }
   .name { display: flex; align-items: flex-start; min-width: 0; flex: 1; margin-left: -6px; }

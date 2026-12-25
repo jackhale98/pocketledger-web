@@ -1,18 +1,24 @@
 <script lang="ts">
-  import type { RegisterRow } from '$lib/contracts/engine';
+  import type { MixedAmount } from '$lib/contracts/amount';
+  import type { RegisterRow, Status } from '$lib/contracts/engine';
+  import { SvelteMap } from 'svelte/reactivity';
   import { EngineCallError } from '$lib/engine/client';
-  import { app } from '../state/app.svelte';
+  import { markOf } from '$lib/journal/status';
+  import { app, SaveError } from '../state/app.svelte';
+  import { toasts } from '../state/toast.svelte';
+  import { markPostings } from '../lib/clearing';
   import { valuationOpts } from '../state/settings.svelte';
   import { editor } from '../state/editor.svelte';
   import { href } from '../state/router.svelte';
   import RenameAccount from '../components/RenameAccount.svelte';
   import Money from '../components/Money.svelte';
+  import Tick from '../components/Tick.svelte';
   import ValueIn from '../components/ValueIn.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
   import { exportCsv } from '../lib/export';
   import { accountQuery } from '$lib/engine/args';
-  import { splitDescription, subline } from '../lib/names';
-  import { dayParts, monthName } from '../lib/periods';
+  import { plainDescription, splitDescription, subline } from '../lib/names';
+  import { dayParts, monthName, shortDate } from '../lib/periods';
   import { chartCommodity } from '../lib/primary';
   import { todayISO } from '../lib/amounts';
   import { settings } from '../state/settings.svelte';
@@ -38,12 +44,22 @@
     if (!rev || !app.engine) return;
     let on = true;
     if (acct !== loadedFor) rows = null;
-    app.engine
-      .register(acct, { ...val, ...(begin ? { period: { begin }, accumulation: 'historical' as const } : {}) })
-      .then((r) => {
+    const engine = app.engine;
+    const from = begin ? { period: { begin } } : {};
+    engine
+      .register(acct, { ...val, ...from, ...(begin ? { accumulation: 'historical' as const } : {}) })
+      .then(async (r) => {
+        // A row carries only the posting's own mark. The entry's is known for the entries in
+        // memory; for older ones, ask which are not cleared.
+        const known = new Set(app.txns.map((t) => t.index));
+        const older = r.some((x) => x.txnIndex && !x.posting.status && !known.has(x.txnIndex));
+        const open = older && app.onStatement(acct) ? await engine.register(acct, { ...from, unmarked: true, pending: true }) : [];
         if (!on) return;
         rows = r;
+        openOlder = new Set(open.filter((x) => !x.posting.status).map((x) => x.txnIndex));
         loadedFor = acct;
+        loadedRev = rev;
+        settle();
         error = null;
       })
       .catch((e) => {
@@ -52,15 +68,89 @@
     return () => (on = false);
   });
   let loadedFor = '';
-  const shown = $derived(rows ? [...rows].reverse().slice(0, limit) : []);
+  let loadedRev = '';
+  let openOlder = $state.raw<Set<number>>(new Set());
+
+  // ------------------------------------------------------------------ ticking
+  interface Entry { r: RegisterRow; key: string; nth: number; mark: Status }
+  const entries = $derived.by((): Entry[] => {
+    const header = new Map(app.txns.map((t) => [t.index, t.status]));
+    const count = new Map<string, number>();
+    return (rows ?? []).map((r) => {
+      const at = `${r.txnIndex}|${r.posting.account}`;
+      const nth = count.get(at) ?? 0;
+      count.set(at, nth + 1);
+      const mark = markOf(header.get(r.txnIndex) ?? (openOlder.has(r.txnIndex) ? '' : '*'), r.posting.status);
+      return { r, nth, mark, key: `${at}|${nth}` };
+    });
+  });
+  const tickable = $derived(app.onStatement(account));
+  /** Ticks shown at once and saved in the background, one save at a time: taps made meanwhile go together in the next. */
+  const wanted = new SvelteMap<string, Status>();
+  let queue = new Map<string, { e: Entry; status: Status }>();
+  let saving = false;
+  /** Drop what the list itself now shows. */
+  function settle() {
+    if (!saving && !queue.size) wanted.clear();
+  }
+  function toggle(e: Entry) {
+    const status: Status = (wanted.get(e.key) ?? e.mark) === '*' ? '' : '*';
+    wanted.set(e.key, status);
+    queue.set(e.key, { e, status });
+    void save();
+  }
+  async function save() {
+    if (saving) return;
+    saving = true;
+    while (queue.size) {
+      const batch = [...queue.values()];
+      queue = new Map();
+      try {
+        for (const status of ['*', ''] as const) {
+          const some = batch.filter((b) => b.status === status).map((b) => ({ ...b.e.r, nth: b.e.nth }));
+          if (!some.length) continue;
+          const what = some.length === 1 ? `“${plainDescription(some[0]!.description)}”` : `${some.length} entries`;
+          await markPostings(some, status, `mark ${what} ${status ? 'cleared' : 'not cleared'}`);
+          // Ticking is undone by ticking again; a tick taken off by a stray tap is easy to miss.
+          if (!status) toasts.show(`${what} no longer cleared`, { action: { label: 'Undo', run: app.undoLast()! } });
+        }
+      } catch (e) {
+        for (const b of batch) if (!queue.has(b.e.key)) wanted.delete(b.e.key);
+        toasts.show(e instanceof SaveError ? (e.errors[0]?.message ?? 'Not saved') : (e as Error).message, { tone: 'error' });
+      }
+    }
+    saving = false;
+    if (loadedRev === app.revision) settle();
+  }
+  /** What has cleared so far, to hold against the bank's own figure. */
+  let clearedNow = $state.raw<MixedAmount | null>(null);
+  $effect(() => {
+    const acct = account;
+    if (!app.revision || !app.engine || !tickable) return void (clearedNow = null);
+    let on = true;
+    app.engine
+      .balance({ query: [accountQuery(acct)], period: { end: tomorrow }, cleared: true, depth: 1 })
+      .then((b) => on && (clearedNow = b.total))
+      .catch(() => on && (clearedNow = null));
+    return () => (on = false);
+  });
+  const notCleared = $derived(entries.filter((e) => e.r.txnIndex && e.r.date <= today && (wanted.get(e.key) ?? e.mark) !== '*').length);
+
+  const shown = $derived([...entries].reverse().slice(0, limit));
   const today = todayISO();
+  const tomorrow = (() => {
+    const d = new Date(today + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  })();
   const months = $derived.by(() => {
-    const out: { month: string; rows: { r: RegisterRow; first: boolean }[] }[] = [];
+    const out: { month: string; rows: { e: Entry; first: boolean }[] }[] = [];
     let last = '';
-    for (const r of shown) {
+    for (const e of shown) {
+      const r = e.r;
       const month = r.date.slice(0, 7);
       if (out[out.length - 1]?.month !== month) out.push({ month, rows: [] });
-      out[out.length - 1]!.rows.push({ r, first: r.date !== last });
+      out[out.length - 1]!.rows.push({ e, first: r.date !== last });
       last = r.date;
     }
     return out;
@@ -99,6 +189,7 @@
   <p class="muted">{settings.v.valuation === 'gain' ? 'Unrealised gain today' : 'Balance today'}</p>
   <p class="big"><Money value={balanceNow} /></p>
   {#if later}<p class="muted small">With later-dated entries: <Money value={rows![rows!.length - 1]!.balance} /></p>{/if}
+  {#if tickable && rows?.length && clearedNow?.length && notCleared}<p class="muted small">Cleared: <Money value={clearedNow} />, {notCleared} still to clear</p>{/if}
   <div class="actions">
     <a class="chip" href="{href('reconcile')}?account={encodeURIComponent(account)}">Reconcile</a>
     <button class="chip" type="button" onclick={() => exportCsv(['register', '-E', accountQuery(account)], valuationOpts(), `register-${account.replace(/[^\w]+/g, '-')}`)}>Export CSV</button>
@@ -119,9 +210,11 @@
 {:else}
   {#each months as g, i (g.month)}
     <section aria-labelledby="r-{g.month}">
-      <header class="month"><h2 id="r-{g.month}">{monthName(g.month)}</h2>{#if i === 0}<p>amount / balance</p>{/if}</header>
+      <header class="month"><h2 id="r-{g.month}">{monthName(g.month)}</h2>{#if i === 0}<p class:ticks={tickable}>amount / balance</p>{/if}</header>
       <ul>
-        {#each g.rows as { r, first }, k (k)}
+        {#each g.rows as { e, first } (e.key)}
+          {@const r = e.r}
+          {@const mark = wanted.get(e.key) ?? e.mark}
           {@const d = splitDescription(r.description)}
           {@const day = dayParts(r.date)}
           <li>
@@ -129,13 +222,14 @@
               <span class="day"><span class="sr-only">{r.date}</span>{#if first}<span aria-hidden="true"><strong class="num">{day.day}</strong>{day.weekday}</span>{/if}</span>
               <span class="main">
                 <span class="title">{d.payee || '(no description)'}</span>
-                <span class="sub">{#if r.posting.status === '!'}<mark>Pending</mark> {/if}{subline(d.note.toLowerCase() === app.short(account).toLowerCase() ? '' : d.note, others.get(r.txnIndex) ?? '', r.posting.account !== account ? `in ${app.short(r.posting.account)}` : '')}</span>
+                <span class="sub">{#if mark === '!'}<mark>Pending</mark> {/if}{subline(d.note.toLowerCase() === app.short(account).toLowerCase() ? '' : d.note, others.get(r.txnIndex) ?? '', r.posting.account !== account ? `in ${app.short(r.posting.account)}` : '')}</span>
               </span>
               <span class="amt">
                 <Money value={r.posting.amount} color={ownMoney} signed={false} plain={main} />
                 <small><span class="sr-only">balance </span><Money value={r.balance} plain={main} /></small>
               </span>
             </button>
+            {#if tickable && r.txnIndex}<Tick {mark} label="{plainDescription(r.description)}, {shortDate(r.date)}" disabled={app.readOnly} onclick={() => toggle(e)} />{:else if tickable}<span class="notick"></span>{/if}
           </li>
         {/each}
       </ul>
@@ -159,8 +253,10 @@
   .month p { color: var(--text-3); }
   section + section { padding-top: 14px; }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { border-bottom: 1px solid var(--border); }
-  .row { width: 100%; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 10px 0 9px; border: 0; background: none; text-align: left; min-height: 56px; }
+  li { display: flex; border-bottom: 1px solid var(--border); }
+  .ticks { padding-right: 31px; }
+  .notick { width: 31px; flex: none; }
+  .row { flex: 1; min-width: 0; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 10px 0 9px; border: 0; background: none; text-align: left; min-height: 56px; }
   .row:not(:disabled):hover { background: var(--surface-2); }
   .row:disabled { cursor: default; color: inherit; }
   .day { font-size: 0.75rem; color: var(--text-3); }

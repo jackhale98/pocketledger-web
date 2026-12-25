@@ -22,6 +22,7 @@ export function queryArgs(opts: QueryOpts = {}): string[] {
   if (opts.auto) a.push('--auto');
   if (opts.date2) a.push('--date2');
   if (opts.empty) a.push('-E');
+  if (opts.count) a.push('--count');
   if (opts.accumulation === 'cumulative') a.push('--cumulative');
   if (opts.accumulation === 'historical') a.push('--historical');
   a.push(...allOf([opts.query ?? [], ...(opts.filters ?? [])]));

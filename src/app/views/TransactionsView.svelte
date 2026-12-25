@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { entryMark } from '$lib/journal/status';
   import type { Txn } from '$lib/contracts/engine';
   import type { MixedAmount } from '$lib/contracts/amount';
   import { dec, formatAmount, isNegative, sumMixed } from '$lib/engine/decimal';
@@ -251,7 +252,7 @@
   <div class="filters" id="txn-filters">
     <label class="field"><span>Status</span>
       <select class="input" bind:value={statusFilter}>
-        <option value="">Any</option><option value="*">Cleared</option><option value="!">Pending</option><option value="u">Unmarked</option>
+        <option value="">Any</option><option value="*">Cleared</option><option value="!">Pending</option><option value="u">Not cleared</option>
       </select>
     </label>
     <label class="field"><span>Order</span>
@@ -325,7 +326,7 @@
   <span class="main">
     <span class="title">{d.payee || '(no description)'}</span>
     <span class="sub">
-      {#if t.status === '!'}<mark>Pending</mark>{/if}
+      {#if entryMark(t, app.onStatement) === '!'}<mark>Pending</mark>{/if}
       {#if t.generated}<mark>Upcoming</mark>{/if}
       {subline(d.note, h.where)}
     </span>

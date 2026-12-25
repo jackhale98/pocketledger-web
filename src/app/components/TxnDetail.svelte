@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { Status } from '$lib/contracts/engine';
   import { draftFromText } from '$lib/journal/writer';
+  import { entryMark, markAll, markOf, setMarks } from '$lib/journal/status';
   import { app, SaveError } from '../state/app.svelte';
   import { toasts } from '../state/toast.svelte';
   import { editor } from '../state/editor.svelte';
@@ -10,6 +12,7 @@
   import { formatAmount } from '$lib/engine/decimal';
   import Money from './Money.svelte';
   import Icon from './Icon.svelte';
+  import Tick from './Tick.svelte';
 
   const t = $derived(editor.detail);
   const src = $derived(t ? app.sourceText(t, editor.detailFiles) : null);
@@ -42,6 +45,28 @@
       }
     });
   });
+  const mark = $derived(t ? entryMark(t, app.onStatement) : '');
+  let marking = $state(false);
+  /** Tick or untick one line (its place among the lines written in the file), or the whole entry. */
+  async function setMark(at: number | 'all', status: Status) {
+    if (!t || src == null || marking) return;
+    marking = true;
+    const was = t;
+    try {
+      const d = draftFromText(src);
+      await app.editTxn(t, at === 'all' ? markAll(d, status) : setMarks(d, [at], status, app.onStatement), editor.detailFiles, `mark “${t.description}” ${status ? 'cleared' : 'not cleared'}`);
+      const now = await app.findTxn(was.index, was.date);
+      if (!editor.detailOpen || editor.detail !== was) return;
+      if (now && now.description === was.description) editor.show(now);
+      else editor.detailOpen = false;
+    } catch (e) {
+      toasts.show(e instanceof SaveError ? (e.errors[0]?.message ?? 'Not saved') : (e as Error).message, { tone: 'error' });
+    } finally {
+      marking = false;
+    }
+  }
+  /** A line's place among those written in the file (lines added by rules aren't). */
+  const writtenAt = (i: number) => t!.postings.slice(0, i).filter((p) => !p.generated).length;
   let confirming = $state(false);
   async function remove() {
     if (!t) return;
@@ -61,7 +86,8 @@
     {@const note = splitDescription(t.description).note}
     <p class="meta">
       <span class="num">{new Date(t.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{t.date2 ? ` (second date ${t.date2})` : ''}</span>
-      {#if t.status === '!'}<mark>Pending</mark>{:else}<span class="muted">{t.status === '*' ? 'Cleared' : 'Unmarked'}</span>{/if}
+      {#if mark === '!'}<mark>Pending</mark>{:else}<span class="muted">{mark === '*' ? 'Cleared' : mark === 'part' ? 'Partly cleared' : 'Not cleared'}</span>{/if}
+      {#if t.source && mark !== '*'}<button class="link all" type="button" disabled={marking || app.readOnly} onclick={() => setMark('all', '*')}>Mark cleared</button>{/if}
       {#if t.code}<span class="muted">Code {t.code}</span>{/if}
     </p>
     {#if note}<p>{note}</p>{/if}
@@ -70,6 +96,10 @@
         <li>
           <a href={href('account', p.account)} onclick={() => (editor.detailOpen = false)}>{p.type === 'virtual' ? `(${p.account})` : p.type === 'balanced-virtual' ? `[${p.account}]` : p.account}</a>
           <span class="amt"><Money value={p.amount} /></span>
+          {#if t.source}{#if p.generated}<span></span>{:else}
+            {@const m = markOf(t.status, p.status)}
+            <span class="mk"><Tick mark={m} label={p.account} disabled={marking || app.readOnly} onclick={() => setMark(writtenAt(i), m === '*' ? '' : '*')} /></span>
+          {/if}{/if}
           {#each p.amount.filter((a) => a.cost) as a, k (k)}<span class="sub">{a.cost!.kind === 'total' ? 'for' : 'at'} {formatAmount(a.cost!.amount)}{a.cost!.kind === 'total' ? '' : ' each'}</span>{/each}
           {#if p.assertion}<span class="sub">balance must be {formatAmount(p.assertion.amount)}</span>{/if}
           {#if p.comment.trim()}<span class="sub">{p.comment.trim()}</span>{/if}
@@ -111,7 +141,9 @@
 <style>
   .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--fs-s); }
   .postings { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--rule); }
-  li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+  .all { padding: 0; font-size: inherit; }
+  .mk { margin: -11px 0; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px 8px; padding: 9px 0; border-bottom: 1px solid var(--border); }
   li a { overflow-wrap: anywhere; }
   .sub { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
   .comment { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-s); color: var(--text-2); }
