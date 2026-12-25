@@ -10,10 +10,8 @@
 # release engine-v2.0.2. They must always come from the same build: never pin
 # the CLI module and the reactor to different hledger versions.
 #
-# The sizes and sha256 values below are from a local build made on 2026-12-25,
-# before the release existed. CI output can differ by a few bytes: after
-# engine.yml has published the release, replace every sha256 and size here with
-# the values from its run summary.
+# The sizes and sha256 values below are those of the published release (engine.yml run
+# 51705348116, 2026-12-25). A local build can differ by a few bytes.
 
 # Option A, the fallback: the real hledger executable for wasm32-wasi, invoked as
 # a WASI command once per call (docs/DECISIONS.md D-001).
@@ -29,6 +27,6 @@ url = "https://github.com/jackhale98/pocketledger-web/releases/download/engine-v
 # reactor is unavailable.
 reactor_url = "https://github.com/jackhale98/pocketledger-web/releases/download/engine-v2.0.2/hledger-reactor.wasm"
 reactor_jsffi_url = "https://github.com/jackhale98/pocketledger-web/releases/download/engine-v2.0.2/hledger-reactor.jsffi.mjs"
-reactor_sha256 = "f763838beff2b8173fd2b26d301347e5036f4e97b73696f6d3df4596c61fc96e"
+reactor_sha256 = "a0c7f397a51580c54f02e931af7867980670302d259e3f3f5981d75feba236d4"
 reactor_jsffi_sha256 = "841f357729a0383d8055419c1327b18253f30bfbcf88dd3f7f8e3d012b93aad4"
-reactor_size = "18545147"
+reactor_size = "18545149"

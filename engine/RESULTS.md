@@ -56,6 +56,8 @@ published by `.github/workflows/engine.yml`.
 | hledger-reactor.jsffi.mjs (GHC JSFFI glue) | 4,457 | `841f357729a0383d8055419c1327b18253f30bfbcf88dd3f7f8e3d012b93aad4` |
 | hledger.wasm (`-Oz`, Option A, the fallback) | 18,459,823 | `9f45175e14dfb9064ff8692267ad64e8b2ce6bd4609f8e5803c7d346e4c52266` |
 
+These are from a local build. The published release differs by two bytes in the reactor (18,545,149; see `wasm.lock`), and is identical otherwise.
+
 These are local builds; CI output can differ by a few bytes.
 
 `hledger.wasm` is hledger's own executable (`src-cli/Main.hs` only calls
