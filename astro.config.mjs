@@ -121,6 +121,7 @@ export default defineConfig({
   },
   vite: {
     worker: { format: 'es' },
+    resolve: { alias: { 'to-buffer': fileURLToPath(new URL('./src/lib/git/to-buffer.cjs', import.meta.url)) } },
     build: { assetsInlineLimit: 0, target: 'es2022' },
     define: {
       __ENGINE__: JSON.stringify({

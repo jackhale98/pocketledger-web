@@ -5,7 +5,9 @@
   import { beginSignIn, takeSignInResult } from '$lib/auth';
   import { authConfig, dropboxAppKey, gitProxy, gitProxyIsPlaceholder } from '$lib/config';
   import { DropboxProvider, DropboxSession } from '$lib/dropbox';
-  import { GitHubRestProvider, githubSecretKey } from '$lib/git';
+  // Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
+  import { GitHubRestProvider } from '$lib/git/github-rest';
+  import { githubSecretKey } from '$lib/git/providers';
   import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
   import { guessRootFile, isEngineFile, isVaultFile } from '$lib/vault';
   import { newJournalTemplate } from '../lib/template';

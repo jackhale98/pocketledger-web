@@ -10,7 +10,8 @@
 // markers, and `pull(resolutions)` completes the merge with the person's
 // chosen texts.
 
-import git, {
+import * as git from 'isomorphic-git';
+import {
   Errors,
   TREE,
   type AuthCallback,

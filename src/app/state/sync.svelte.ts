@@ -6,7 +6,9 @@ import { RemoteGone, type FileConflict, type SyncProvider, type SyncResult, type
 import { VaultSyncEngine, SyncScheduler, pendingCount } from '$lib/sync';
 import { FolderPermissionError, FolderProvider } from '$lib/fsa/provider';
 import { DropboxProvider } from '$lib/dropbox';
-import { GitHubRestProvider, githubSecretKey } from '$lib/git';
+// Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
+import { GitHubRestProvider } from '$lib/git/github-rest';
+import { githubSecretKey } from '$lib/git/providers';
 import type { IsoGitWorkspace } from '$lib/git/workspace';
 import { TabCoordinator } from '$lib/pwa/tabs';
 import { dropboxAppKey } from '$lib/config';
