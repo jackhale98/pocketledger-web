@@ -8,15 +8,16 @@ third-party software. All licences below are compatible with the GPL-3.0.
 
 | Component | Licence | Source |
 |---|---|---|
-| **hledger** 1.52.4 (`hledger`, `hledger-lib`), compiled to WebAssembly | GPL-3.0-or-later | <https://github.com/simonmichael/hledger> |
-| hledger's Haskell dependencies linked into `hledger.wasm` (base, text, containers, megaparsec, regex-tdfa, Decimal, aeson, time, Glob, encoding, …) | BSD-3-Clause / BSD-2-Clause / MIT | <https://hackage.haskell.org> |
+| **hledger** 2.0.2 (`hledger`, `hledger-lib`), compiled to WebAssembly | GPL-3.0-or-later | <https://github.com/hledgerorg/hledger> |
+| hledger's Haskell dependencies linked into `hledger-reactor.wasm` and `hledger.wasm` (base, text, containers, megaparsec, regex-tdfa, Decimal, aeson, time, Glob, encoding, …) | BSD-3-Clause / BSD-2-Clause / MIT | <https://hackage.haskell.org> |
 | GHC runtime system and boot libraries | BSD-3-Clause | <https://gitlab.haskell.org/ghc/ghc> |
-| Build: hledger-anywhere `wasm-v2` artifact and stub packages | GPL-3.0 | <https://github.com/lc-at/hledger-anywhere> |
 
-The corresponding source for `hledger.wasm` is the unmodified hledger 1.52.4
-release plus the build configuration in `engine/` (and, for the currently
-pinned artifact, hledger-anywhere's `hledger-wasm/` directory). See
-[docs/ENGINE.md](docs/ENGINE.md).
+The corresponding source for both modules is the unmodified hledger 2.0.2
+release (tag `hledger-2.0.2`, commit
+`0e791eb695be0662f89690798fc5c2c6c8d94c7a`) plus this repository's `engine/`
+directory: build script, stub packages, reactor bindings and the pinned
+dependency versions. `engine/hledger-wasm/src/CliMain.hs` is an adapted copy of
+hledger's `Hledger/Cli.hs`. See [docs/ENGINE.md](docs/ENGINE.md).
 
 ## Browser code
 

@@ -1,31 +1,65 @@
 # Engine spike results
 
-## Option B — hledger 1.52.4 as a wasm32-wasi reactor module
+## hledger 2.0.2 compared with 1.52.4
 
-**Verdict:** works, with output identical to native hledger. 46 of 46 parity
-cases match byte for byte (all 7 required ones, plus the error cases), and the
-module is 2.84 MiB brotli. The parse is paid once per journal. **Warm
-`bs -O json` is ~380–410 ms**: inside the 500 ms hard limit, but it misses the
-150 ms target. The report itself takes ~20 ms. The rest is hledger's own JSON
-rendering (aeson-pretty), which cannot be changed without patching hledger;
-see [Where the time goes](#where-the-time-goes).
+Measured 2026-12-25 on Linux x86_64 (4 cores), Node 22.24.0, both engines on
+the same machine in alternating runs (medians of 5 fresh instances; warm times
+are the best of 3 per instance). hledger 2 rejects `example.hledger` as it
+stands (see [DECISIONS D-026](../docs/DECISIONS.md)), so it runs with
+`--ignore-lots` there.
 
-Measured 2026-11-04 on Linux x86_64 (4 cores, idle), Node 22.23.4,
-@bjorn3/browser_wasi_shim 0.4.2, GHC 9.12.4.20260731 (ghc-wasm-meta
-`8079eb96`), cabal 3.14.2.0, wasm-opt 133. Journal:
+| | 1.52.4 | 2.0.2 |
+|---|---:|---:|
+| reactor, raw | 13,269,292 B (12.65 MiB) | 18,545,147 B (17.69 MiB) |
+| **reactor, brotli -11** | 2,988,094 B (2.85 MiB) | **4,012,060 B (3.83 MiB)** |
+| CLI fallback, raw / brotli | 12.58 / 2.83 MiB | 17.60 / 3.81 MiB |
+| compile + instantiate | 59 ms | 80 ms |
+| first `stats` (parse + checks), example (791 txns) | 679 ms | 322 ms |
+| first `stats` (parse + checks), 5,000 txns | 1660 ms | 635 ms |
+| cold: compile + instantiate + first `bs -O json`, example | 983 ms | 659 ms |
+| warm `bs -O json`, example | 453 ms | 419 ms |
+| warm `bs -O json`, demo vault | 93 ms | 76 ms |
+| warm `bs -O json`, 5,000 txns | 331 ms | 404 ms |
+| warm `is -M -O json`, example | 249 ms | 242 ms |
+| warm `print -O json date:2025-06`, 5,000 txns | 82 ms | 73 ms |
+| CLI fallback, `bs -O json` per call | 997 ms | 753 ms |
+| peak wasm memory (parity suite) | 40.7 MiB | 42.5 MiB |
+
+The download grows by about a third; parsing takes about half the time or less.
+Warm JSON reports are unchanged within noise (separate runs put `bs -O json`
+between 419 and 542 ms): their cost is still hledger's JSON pretty-printer.
+The extra size is hledger's own code (+2.2 MiB raw) and data (+2.7 MiB raw,
+mostly manuals and message catalogs); there is no debug section left to strip.
+
+## Option B — hledger 2.0.2 as a wasm32-wasi reactor module
+
+**Verdict:** works, with output identical to native hledger. 84 of 84 parity
+cases match byte for byte (stdout, stderr and exit code). **Warm `bs -O json`
+is ~420–540 ms**: around the 500 ms hard limit, and it misses the 150 ms target.
+The report itself takes ~20 ms. The rest is hledger's own JSON rendering
+(aeson-pretty), which cannot be changed without patching hledger; see
+[Where the time goes](#where-the-time-goes).
+
+Built with GHC 9.12.4.20260731 (ghc-wasm-meta `8079eb96`), cabal 3.14.2.0,
+wasm-opt 133; run with @bjorn3/browser_wasi_shim 0.4.2. Journal:
 `tests/fixtures/example.hledger` (791 txns, 9 commodities, 624 prices).
 Numbers come from `node --no-warnings engine/scripts/check-reactor.mjs`.
 
 ### What was built
 
-`engine/artifacts/hledger-reactor.wasm` (optimised) and
-`hledger-reactor.jsffi.mjs` (GHC JSFFI glue). Both are produced by
-`engine/scripts/build.sh` and published by `.github/workflows/engine.yml`.
+All three files are produced by `engine/scripts/build.sh` from one build, and
+published by `.github/workflows/engine.yml`.
 
 | file | bytes | sha256 |
 |---|---:|---|
-| hledger-reactor.wasm (`-Oz`) | 13,269,254 | `a581c3e898e685561a79b9a5c812393271d93d368c8472ed7da099f12af7fdd6` |
-| hledger-reactor.jsffi.mjs | 4,458 | `acb55816a681ae098b33886c7b44fd5d33ded40393b295c1c1c5fc54473ed052` |
+| hledger-reactor.wasm (`-Oz`) | 18,545,147 | `f763838beff2b8173fd2b26d301347e5036f4e97b73696f6d3df4596c61fc96e` |
+| hledger-reactor.jsffi.mjs (GHC JSFFI glue) | 4,457 | `841f357729a0383d8055419c1327b18253f30bfbcf88dd3f7f8e3d012b93aad4` |
+| hledger.wasm (`-Oz`, Option A, the fallback) | 18,459,823 | `9f45175e14dfb9064ff8692267ad64e8b2ce6bd4609f8e5803c7d346e4c52266` |
+
+These are local builds; CI output can differ by a few bytes.
+
+`hledger.wasm` is hledger's own executable (`src-cli/Main.hs` only calls
+`Hledger.Cli.main`), linked against the same stubs.
 
 Exports. All three are `sync`: they return a value, not a Promise, and
 `await` on them still works.
@@ -34,7 +68,7 @@ Exports. All three are `sync`: they return a value, not a Promise, and
   arguments without the program name. Returns
   `{"code":int,"stdout":string,"stderr":string}`.
 - `hledgerInvalidate()` drops every cached journal.
-- `hledgerVersion() -> "1.52.4"`.
+- `hledgerVersion() -> "2.0.2"`.
 - `hs_init` and `memory`, plus the usual reactor `_initialize`. The host calls
   `wasi.initialize(instance)` and then `hs_init(0, 0)`. See
   `engine/scripts/drive-reactor.mjs`.
@@ -42,7 +76,7 @@ Exports. All three are `sync`: they return a value, not a Promise, and
 How it works (`engine/hledger-wasm/`):
 
 - **CLI.** `src/CliMain.hs` is a verbatim copy of `Hledger.Cli.main` and its
-  private helpers (Cli.hs lines 77–707 at tag hledger-1.52.4). It is copied
+  private helpers (Cli.hs lines 77–887 at tag hledger-2.0.2). It is copied
   because `Hledger.Cli` exports only `main`, whose journal read is hard-wired.
   The copy has four marked `[pocketledger]` changes:
   1. journal reads go through a hook (the cache) instead of `withJournal`;
@@ -75,17 +109,23 @@ How it works (`engine/hledger-wasm/`):
     forced once at first call, with no args and with output captured. They then
     hold the "no special args, not a terminal" values, instead of whatever the
     first call passed.
-  - The two parse-time checks that read `progArgs` are reproduced per call from
-    that call's arguments: `check … assertions` overrides `-I`, and
+  - The parse-time checks that read `progArgs` are reproduced per call from
+    that call's arguments: `check … assertions` overrides `-I`,
+    `check … lots` overrides `-I` and `--ignore-lots`, and
     `check … ordereddates` is checked on the pre-balancing postings, so its
-    error wins over assertion failures, as natively.
+    error wins over assertion and lot failures, as natively.
   - `HOME` and `PATH` default to non-existent directories. hledger's config and
     pager lookups throw under WASI without them.
   - UTF-8 is used everywhere.
-- **No network.** `stubs/req`, `stubs/http-client` and `stubs/terminal-size`
-  are local stand-ins that shadow the Hackage packages. Every HTTP request
-  throws. Removing the real packages also removes tls/crypton/basement/network,
-  which do not cross-compile. hledger has no price-download feature to disable.
+- **No network, no programs.** `stubs/req`, `stubs/http-client` and
+  `stubs/terminal-size` are local stand-ins that shadow the Hackage packages.
+  Every HTTP request throws. Removing the real packages also removes
+  tls/crypton/basement/network, which do not cross-compile (`network-uri`, in
+  the build plan, only parses URIs). hledger 2's price downloads (`get`,
+  `import --get`) and `source | CMD` in CSV rules run other programs. WASI has
+  no processes or sockets, so they fail with "unsupported operation"; the app's
+  console refuses the commands as well. `tests/unit/engine.restrictions.test.ts`
+  covers both layers and checks the modules' imports.
   The route follows lc-at/hledger-anywhere; the stubs were rewritten for this
   GPL project because hledger-anywhere is AGPL.
 - `cbits/rtsopts.c` replaces the RTS `FlagDefaultsHook`. A reactor never sees
@@ -94,54 +134,58 @@ How it works (`engine/hledger-wasm/`):
   nursery; see below.
 - hledger's sources are a pristine clone; build.sh verifies the commit and that
   the tree is clean. **0 lines of hledger changed.** Dependency versions are
-  pinned by `cabal.project.freeze` (index-state 2026-11-04T06:39:07Z).
+  pinned by `cabal.project.freeze` (index-state 2026-12-25T00:21:52Z).
 
 ### Acceptance measurements
 
+One run of `check-reactor.mjs` on hledger 2.0.2, 2026-12-25.
+
 | measure | target | result | |
 |---|---|---:|---|
-| size, `wasm-opt -Oz`, raw | — | 13,269,254 B (12.65 MiB) | |
-| size, gzip -9 | — | 4,426,286 B (4.22 MiB) | |
-| **size, brotli -11** | ≤ 6 MB (hard ≤ 10 MB) | **2,976,197 B (2.84 MiB)** | PASS |
-| compile (`WebAssembly.compile`) | — | 47 ms | |
-| instantiate + `_initialize` + `hs_init` | — | 32 ms | |
-| first `bs -O json` (parse + report) | — | 820 ms | |
-| **compile + instantiate + first `bs -O json`** | — | **918 ms** | |
-| **warm `bs -O json`** (journal cached) | ≤ 150 ms (hard ≤ 500 ms) | **377–412 ms** median | target MISSED, hard limit PASS |
-| warm `is -M -O json` | — | 208–253 ms | |
-| warm `print -O json` (2.75 MB output) | — | 913 ms | |
-| warm `print -O json date:2025` | — | 481 ms | |
-| warm `bal -X USD -O json` | — | 52 ms | |
-| warm `stats` | — | 16 ms | |
-| re-parse + `bs -O json` after `hledgerInvalidate` | — | 752 ms | |
-| wasm linear memory after first `bs -O json` | — | 23.3 MiB | |
-| **peak wasm linear memory** (whole suite, incl. `print -O json`) | — | **40.7 MiB** | |
+| size, `wasm-opt -Oz`, raw | — | 18,545,147 B (17.69 MiB) | |
+| size, gzip -9 | — | 6,083,404 B (5.80 MiB) | |
+| **size, brotli -11** | ≤ 6 MB (hard ≤ 10 MB) | **4,012,060 B (3.83 MiB)** | PASS |
+| compile (`WebAssembly.compile`) | — | 46 ms | |
+| instantiate + `_initialize` + `hs_init` | — | 35 ms | |
+| first `bs -O json` (parse + report) | — | 578 ms | |
+| **compile + instantiate + first `bs -O json`** | — | **659 ms** | |
+| **warm `bs -O json`** (journal cached) | ≤ 150 ms (hard ≤ 500 ms) | **542 ms** median (419–542 across runs) | target MISSED, hard limit borderline |
+| warm `is -M -O json` | — | 307 ms | |
+| warm `print -O json` (2.75 MB output) | — | 983 ms | |
+| warm `print -O json date:2025` | — | 555 ms | |
+| warm `bal -X USD -O json` | — | 56 ms | |
+| warm `stats` | — | 13 ms | |
+| re-parse + `bs -O json` after `hledgerInvalidate` | — | 677 ms | |
+| **peak wasm linear memory** (whole suite, incl. `print -O json`) | — | **42.5 MiB** | |
 
-Warm medians are over 15 calls. The two figures for `bs`/`is` come from two
-separate runs; run-to-run noise is about ±10%. Linear memory never shrinks,
-so its final size is the peak. For comparison, Option A
-(`public/wasm/hledger.wasm`, a new WASI command per call) takes ≈ 860 ms for
-`bs -O json` on every call.
+Warm medians are over 15 calls. Other work was running on the machine, so
+expect ±20% between runs; 1.52.4 measured the same way took 446 ms for
+`bs -O json`. Linear memory never shrinks, so its final size is the peak. For
+comparison, Option A (`public/wasm/hledger.wasm`, a new WASI command per call)
+takes ≈ 750 ms for `bs -O json` on every call.
 
 Warm calls in other output formats (same instance, journal cached, medians of 9):
 
 | command | time | stdout |
 |---|---:|---:|
-| `bs` | 20 ms | 3,501 B |
-| `bs -O csv` | 17 ms | 812 B |
-| `bs -O json` | 377 ms | 1,016,437 B |
-| `bs --depth 2 -O json` | 363 ms | 1,010,392 B |
-| `is -M` | 75 ms | 56,425 B |
-| `is -M -O csv` | 40 ms | 15,386 B |
-| `is -M -O json` | 253 ms | 578,947 B |
-| `bal` | 26 ms | 3,107 B |
-| `bal -O json` | 118 ms | 218,623 B |
+| `bs` | 23 ms | 3,501 B |
+| `bs -O csv` | 23 ms | 812 B |
+| `bs -O html` | 27 ms | 3,754 B |
+| `bs -O json` | 517 ms | 1,016,443 B |
+| `is -M` | 60 ms | 56,425 B |
+| `is -M -O csv` | 60 ms | 15,386 B |
+| `is -M -O json` | 285 ms | 578,947 B |
+| `bal` | 30 ms | 3,107 B |
+| `bal -O json` | 108 ms | 218,625 B |
 | `reg checking -O csv` | 28 ms | 21,974 B |
-| `print date:2025-12` | 7 ms | 5,710 B |
-| `print -O json date:2025-12` | 37 ms | 96,170 B |
-| `print -O csv` | 140 ms | 304,369 B |
+| `print date:2025-12` | 11 ms | 6,517 B |
+| `print -O json date:2025-12` | 45 ms | 96,056 B |
+| `print -O csv` | 161 ms | 304,369 B |
 
 ### Where the time goes
+
+(The stage timings below were taken with hledger 1.52.4 and not repeated; the
+totals are about the same in 2.0.2.)
 
 Cost follows the JSON output volume, not the report work. `bs` as text is
 20 ms, but `bs -O json` is 1 MB. Every amount in hledger's JSON carries its
@@ -181,7 +225,7 @@ Ways to reach ≤ 150 ms, for the lead to choose from:
 ### Output parity
 
 Each case runs through the reactor (fixtures mounted at `/vault`) and through
-native `/home/user/dl/native/hledger` (official 1.52.4 linux-x86_64 binary,
+native `/home/user/dl/native2/hledger` (official 2.0.2 linux-x86_64 binary,
 `LANG=C.UTF-8 TZ=UTC`, empty HOME/cwd, `-f` mapped to the same files).
 stdout, stderr and exit code are compared exactly.
 
@@ -198,11 +242,13 @@ stdout, stderr and exit code are compared exactly.
 | `stats` | identical except the "Runtime stats" line (wall-clock/GC, differs every run) |
 | flags before the command (`-f X -M is`), `--forecast=2025`, `--auto`, `-I`, `--alias`, `--pivot` | identical |
 | CSV + `--rules` `print -O json`, `include`, two `-f` files, the other fixtures | identical |
-| errors: missing file, unknown command, bad flag, failing assertion, `-I check assertions`, unbalanced txn, parse error, `check ordereddates` (also when an assertion fails too), bad query, `-X` without value, unknown check, `--strict`, `check payees`, missing rules file | identical stderr, code 1 |
-| `--version` | `hledger 1.52.4, wasi-wasm32` vs `hledger 1.52.4, linux-x86_64` (platform name, expected) |
+| lots: `check`, `print -x --lots`, `bal --lots`, `-B`, `--gain`, `is`, `bse`, `holdings` (text, CSV, JSON), `close --clopen --lots`, `--ignore-lots` | identical |
+| other hledger 2 additions: `--budget --cumulative`, `--budget -Y`, `not:tag:retain`, `-O html`, `expr:` with AND, `find:`, `transactions`, bar chart `activity`, warnings for `-X` without prices, CSV `if FIELD PATTERN` | identical |
+| errors: missing file, unknown command, bad flag, failing assertion, `-I check assertions`, unbalanced txn, parse error, `check ordereddates` (also when an assertion or a lot fails too), bad query, `-X` without value, unknown check, `--strict`, `check payees`, missing rules file, failing `assert` directive, oversold lot, `check lots` | identical stderr, code 1 |
+| `--version` | `hledger 2.0.2, wasi-wasm32` vs `hledger 2.0.2, linux-x86_64` (platform name, expected) |
 | cache: reuse until `hledgerInvalidate`, then re-read (edited include file) | as specified |
 
-**46/46.** Nothing was written to the real fds 1/2.
+**84/84.** Nothing was written to the real fds 1/2.
 
 ### Deviations and known differences
 
@@ -235,14 +281,17 @@ stdout, stderr and exit code are compared exactly.
 
 ```sh
 bash engine/scripts/build.sh                  # toolchain + sources + build + -Oz (cold: ~30 min on 4 cores)
-node --no-warnings engine/scripts/check-reactor.mjs   # parity + timings (needs native hledger 1.52.4)
-node engine/scripts/drive-reactor.mjs -- -f /vault/example.hledger bs   # one command
+node --no-warnings engine/scripts/check-reactor.mjs   # parity + timings (needs native hledger 2.0.2)
+node engine/scripts/drive-reactor.mjs -- -f /vault/basic.journal bs     # one command
 ```
 
-build.sh needs `curl`, `git`, `jq` and `zstd` (`unzstd`) on the host;
-ghc-wasm-meta's setup.sh uses them. On this machine the cold dependency build
-took ~25 min. The dependency plan is ~110 packages; hledger-lib and hledger
-take most of the time.
+build.sh needs `curl`, `git`, `jq`, `unzip` and `zstd` (`unzstd`) on the host;
+ghc-wasm-meta's setup.sh uses them. The dependency plan is ~110 packages;
+hledger-lib and hledger take most of the time.
+
+Until the release exists, `sh engine/scripts/fetch.sh` installs the files that
+build.sh left in `engine/artifacts/` into `public/wasm/`, if they match
+`engine/wasm.lock`. `ENGINE_DIR=<dir>` takes them from another directory.
 
 Prior art reused:
 
