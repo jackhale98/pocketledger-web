@@ -26,7 +26,10 @@
   } catch {
     /* ignore */
   }
-  let search = $state('');
+  let search = $state(ui.searchFor);
+  // Sent here to see something in particular: filters left on must not hide it.
+  if (ui.searchFor) saved = { newest: saved.newest ?? true };
+  ui.searchFor = '';
   let preset = $state<PresetId>(saved.preset ?? 'all');
   let statusFilter = $state<'' | '*' | '!' | 'u'>((saved.status as '' | '*' | '!' | 'u') ?? '');
   let newest = $state(saved.newest ?? true);

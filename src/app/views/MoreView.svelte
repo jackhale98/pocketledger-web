@@ -1,6 +1,7 @@
 <script lang="ts">
   import { href } from '../state/router.svelte';
   import { app } from '../state/app.svelte';
+  import { bank } from '../state/bank.svelte';
   import { syncState } from '../state/sync.svelte';
   import Icon from '../components/Icon.svelte';
   import VaultSwitcher from '../components/VaultSwitcher.svelte';
@@ -8,7 +9,7 @@
   const DESC: Record<string, string> = {
     statements: 'Balance sheet, income statement, cash flow',
     recurring: 'Rent, salary, goals: what repeats',
-    import: 'Bring in a bank file and sort it',
+    import: 'New entries from your bank, or from a file',
     reconcile: 'Check an account against its statement',
     close: 'Closing entries at year end',
     files: 'The journal itself, as text',
@@ -25,6 +26,7 @@
       <a href={href(n.view)}>
         <span><strong>{n.label}</strong><small class="muted">{DESC[n.view] ?? ''}</small></span>
         {#if n.view === 'settings' && (syncState.status === 'error' || syncState.status === 'signin')}<mark>Sync needs a look</mark>{/if}
+        {#if n.view === 'import' && bank.rows.length}<mark>{bank.rows.length} new</mark>{/if}
         <Icon name="chevron-right" size={18} />
       </a>
     </li>

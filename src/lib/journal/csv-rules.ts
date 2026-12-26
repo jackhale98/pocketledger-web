@@ -170,14 +170,14 @@ export function likelyPattern(description: string): string {
   return (keep.join(' ') || description.trim()).replace(/[\s,;:*#-]+$/, '');
 }
 
-/** Rules text with "anything containing `text` goes to `account`" added last, where it wins. */
-export function addCategoryRule(rules: string, text: string, posting: number, account: string): string {
+/** Rules text with "anything containing `text` goes to `account`" added last, where it wins. `field`: look only there, not in the whole line. */
+export function addCategoryRule(rules: string, text: string, posting: number, account: string, field = ''): string {
   let re = text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // These mean something else at the start of a matcher.
-  if (/^[%&!#;]/.test(re)) re = `[${re[0]}]${re.slice(1)}`;
+  if (!field && /^[%&!#;]/.test(re)) re = `[${re[0]}]${re.slice(1)}`;
   const eol = rules.includes('\r\n') ? '\r\n' : '\n';
   const body = rules.replace(/\s*$/, '');
-  return `${body}${body ? eol + eol : ''}if ${re}${eol}  account${posting} ${account}${eol}`;
+  return `${body}${body ? eol + eol : ''}if ${field && `%${field} `}${re}${eol}  account${posting} ${account}${eol}`;
 }
 
 /**

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
+  import { bank } from '../state/bank.svelte';
   import { settings } from '../state/settings.svelte';
   import { router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
@@ -279,7 +280,7 @@
 
 <section aria-labelledby="s-h">
   <h2 id="s-h" class="rule">Storage and privacy</h2>
-  <p>Your journals stay in this browser{app.vault?.provider === 'dropbox' || app.vault?.provider === 'github' ? ' and the service you connected' : ''}. No PocketLedger server sees them, there are no analytics, and prices are never downloaded.</p>
+  <p>Your journals stay in this browser{app.vault?.provider === 'dropbox' || app.vault?.provider === 'github' ? ' and the service you connected' : ''}. No PocketLedger server sees them, there are no analytics, and prices are never downloaded.{#if bank.kept} Because you connected your bank, this browser also asks SimpleFIN for new entries. <a href="#/import">See the connection</a>{/if}</p>
   <p class="muted sm">{persisted ? 'The browser has agreed not to clear them automatically.' : 'The browser may clear them when space runs low.'} {usage}</p>
   {#if !persisted}<button class="btn small" type="button" onclick={async () => (persisted = await persistStorage())}>Ask the browser to keep them</button>{/if}
   {#if isIOS() && !isStandalone()}

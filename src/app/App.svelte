@@ -20,7 +20,6 @@
   import BudgetView from './views/BudgetView.svelte';
   import MoreView from './views/MoreView.svelte';
   import SettingsView from './views/SettingsView.svelte';
-  import ImportView from './views/ImportView.svelte';
   import ReconcileView from './views/ReconcileView.svelte';
   import CloseYearView from './views/CloseYearView.svelte';
   import ConsoleView from './views/ConsoleView.svelte';
@@ -28,6 +27,7 @@
   import FilesView from './views/FilesView.svelte';
   import { startPwa } from '$lib/pwa/register';
   import { startSync, syncState, allowFolder } from './state/sync.svelte';
+  import { bank, startBank } from './state/bank.svelte';
 
   const NAV = [
     { view: 'transactions', label: 'Transactions', icon: 'list' },
@@ -38,7 +38,7 @@
   const SECONDARY = [
     { view: 'statements', label: 'Statements', icon: 'scale' },
     { view: 'recurring', label: 'Recurring rules', icon: 'repeat' },
-    { view: 'import', label: 'Import CSV', icon: 'upload' },
+    { view: 'import', label: 'Import', icon: 'upload' },
     { view: 'reconcile', label: 'Reconcile', icon: 'check-circle' },
     { view: 'close', label: 'Close year', icon: 'calendar' },
     { view: 'files', label: 'Files', icon: 'file' },
@@ -81,6 +81,7 @@
     void app.start().then(() => document.getElementById('pl-loader')?.remove());
     startPwa();
     startSync();
+    startBank();
     // Opened from the OS with .journal / .csv files (PWA file handler).
     const lq = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
     lq?.setConsumer(async ({ files }) => {
@@ -127,7 +128,7 @@
       {/each}
       <div class="sep" role="separator"></div>
       {#each SECONDARY as n (n.view)}
-        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><span>{n.label}</span></a>
+        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><span>{n.label}</span>{#if n.view === 'import' && bank.rows.length}<mark class="count">{bank.rows.length} new</mark>{/if}</a>
       {/each}
     </nav>
     <div class="engine-foot">
@@ -187,6 +188,10 @@
       </div>
     {/if}
 
+    {#if view === 'transactions' && bank.rows.length && !app.readOnly}
+      <div class="banner bank" role="status"><a href={href('import')}>{bank.rows.length} new from your bank</a></div>
+    {/if}
+
     <main id="main" tabindex="-1">
       {#if app.engineStatus === 'error'}
         <ErrorPanel title="The hledger engine could not start" errors={[{ kind: 'internal', message: app.engineError }]} />
@@ -206,7 +211,7 @@
         {:else if view === 'recurring'}<ReportsView page="forecast" rulesFirst />
         {:else if view === 'statements'}<StatementsView />
         {:else if view === 'budget'}<BudgetView />
-        {:else if view === 'import'}<ImportView />
+        {:else if view === 'import'}{#await import('./views/ImportView.svelte')}<div class="skeleton" style="height:200px"></div>{:then page}<page.default />{:catch}<p>This page could not be loaded. Check your connection and open it again.</p>{/await}
         {:else if view === 'reconcile'}<ReconcileView />
         {:else if view === 'close'}<CloseYearView />
         {:else if view === 'console'}<ConsoleView />
@@ -252,6 +257,8 @@
   .banner { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 8px var(--gutter); font-size: var(--fs-s); }
   .banner.demo { background: var(--surface-2); color: var(--text-2); }
   .banner.demo a { font-weight: 600; color: var(--text); }
+  .banner.bank { background: var(--surface-2); }
+  .banner.bank a { font-weight: 600; color: var(--text); }
   .banner.warn { background: var(--hi); color: var(--hi-text); }
   .banner.err { background: var(--neg-soft); color: var(--neg); }
   .recover { font-size: var(--fs-s); color: var(--text-2); }
@@ -293,6 +300,7 @@
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: var(--fs-l); padding: 0 4px; }
     .add { width: 100%; }
     .sidebar nav { display: grid; overflow: auto; }
+    .count { margin-left: auto; align-self: center; font-size: var(--fs-xs); }
     .sidebar nav a { display: flex; padding: 7px 4px; color: var(--text-2); text-decoration: none; font-size: var(--fs); }
     .sidebar nav a:hover { color: var(--text); text-decoration: underline; }
     .sidebar nav a[aria-current='page'] { font-weight: 600; color: var(--text); }

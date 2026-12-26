@@ -105,6 +105,9 @@ export default defineConfig({
           'https://api.dropboxapi.com',
           'https://content.dropboxapi.com',
           'https://api.github.com',
+          // Bank entries, only for people who connect SimpleFIN (src/lib/bank/simplefin.ts).
+          'https://beta-bridge.simplefin.org',
+          'https://bridge.simplefin.org',
           origin(gitProxy),
           ...extraConnect,
         ]

@@ -29,6 +29,8 @@ GitHub, or a folder on disk.
 - **Your existing files** — open a folder as it is: included files are found
   whatever they are called, only the lines you change are touched, and the same
   files keep working with hledger on the command line.
+- **Bank connection** (optional) — new entries from banks and cards in the US and Canada
+  through [SimpleFIN](docs/setup-bank.md), matched with what you typed.
 - **CSV import** — from any bank's file: the columns are worked out for you,
   each entry gets its category in the preview ("always, for anything containing
   …" writes the rule), and repeats are recognised. Your own `.csv.rules` work

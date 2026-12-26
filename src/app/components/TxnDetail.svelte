@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Status } from '$lib/contracts/engine';
   import { draftFromText } from '$lib/journal/writer';
+  import { withoutIds } from '$lib/bank/feed';
   import { entryMark, markAll, markOf, setMarks } from '$lib/journal/status';
   import { app, SaveError } from '../state/app.svelte';
   import { toasts } from '../state/toast.svelte';
@@ -22,9 +23,10 @@
     if (!t || src == null) return;
     const d = draftFromText(src);
     // A copy keeps accounts, amounts and notes, but starts unmarked on today's date, without
-    // balance checks (they would be wrong there), the second date, or this one's receipt.
+    // balance checks (they would be wrong there), the second date, or the bank's reference:
+    // that says this very entry is in the journal.
     const { date2: _d2, status: _s, ...rest } = d;
-    editor.openNew({ ...rest, date: todayISO(), postings: d.postings.map(({ assertion: _a, status: _ps, ...p }) => p) });
+    editor.openNew({ ...rest, date: todayISO(), postings: d.postings.map(({ assertion: _a, status: _ps, comment, ...p }) => { const note = comment && withoutIds(comment).trim(); return note ? { ...p, comment: note } : p; }) });
   }
   /** Links in tags and notes (a receipt, an invoice): only web addresses are tappable. */
   const links = $derived.by(() => {

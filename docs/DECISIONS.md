@@ -399,8 +399,9 @@ tests cover this path.
 
 ## D-035 Bundle budget
 
-The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 270 KB in
-all and, new, 200 KB for what opening the app loads; `npm run size` checks both.
+The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 290 KB in
+all (270 KB before the bank connection) and, new, 200 KB for what opening the app
+loads; `npm run size` checks both. The import page loads when it is opened.
 The git library (73 KB) is only for repositories reached through a proxy. It used
 to load at every start, because `$lib/git`'s index re-exports it; the app now
 imports the modules it needs directly, and start went from 255 KB to 183 KB.
@@ -472,3 +473,49 @@ Lock, re-reads what is stored, and stores the answer before using it
 out; anything else is tried again. A refused sign-in or token is its own sync state
 (`signin`), for Dropbox as well, with edits kept until the person is signed in. Commits
 are made by the person signed in, so a shared journal's history says who did what.
+
+## D-039 Bank entries over SimpleFIN
+
+**Context.** Downloading CSV files is the chore that sends families to paid apps. The
+plan said that no requests go anywhere except the storage the person connects.
+
+**Decision.** People may also connect SimpleFIN Bridge, and only they can: without a
+connection nothing is asked. It was chosen over Plaid because it needs no server here (the
+browser asks it directly), it is read-only, and each person makes and pays for their own
+connection. The site's content security policy allows its two hosts. Prices are still
+never downloaded.
+
+The connection's address, a password in effect, and entries not dealt with yet stay in the
+browser's secrets store: never in the journal, a sync or an export, and deleted with the
+journal. Everything else is in the journal's files. `import/simplefin.csv.rules`, plain
+hledger CSV rules, says which bank account is which journal account, what is left out, and
+the categories; hledger does the converting. Each posting that came from a bank has a
+`bank-id:` tag. So a second device, or a partner's, sees what is already there, and the
+files still work on the command line. Ids are not promised to agree between two SimpleFIN
+accounts, and a bank may number entries anew. So an entry whose id this connection has
+never given, with the same account and amount and within two days, is taken for the same
+one and gets the second id as well. If two devices add the same entry before either has synced, the import
+page points at the pair.
+
+**How entries are brought in** (`src/lib/bank/feed.ts`)
+
+* Nothing is added without being looked at. Pending entries are left until the bank has
+  finished them, since their ids and amounts change.
+* The date is the day the bank posted it, in UTC, so every device reads the same one.
+* An entry typed by hand is matched when the amount and account agree and its date is from
+  ten days before to three days after, the nearest one first, each once. The typed entry
+  keeps its text and gains the tag and a cleared mark.
+* Opposite amounts in two connected accounts within five days are one transfer, unless
+  either has a category or there are two equally likely partners.
+* An account with nothing in the journal gets an opening balance: the bank's balance less
+  the entries brought in.
+* The bank's balance is compared with the journal's, all of it or the cleared part, and a
+  difference is shown. No balance assertion is written.
+
+**Consequences.** SimpleFIN covers banks in the US and Canada, and updates about once a
+day. The app asks when it is opened and the last answer is over eight hours old (their
+limit is 24 requests a day), for the days since the last answer and ten more. One request
+covers at most 45 days: its answers warn about longer ones, though its guide says 90. Each
+device needs its own setup token. An entry whose amount changed after it was typed (a tip)
+is not matched. Another source could be added beside `src/lib/bank/simplefin.ts`:
+`feed.ts` only needs its `BankData`.
