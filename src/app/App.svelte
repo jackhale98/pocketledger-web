@@ -61,7 +61,7 @@
       : ([...NAV, ...SECONDARY, { view: 'more', label: 'More' }].find((n) => n.view === view)?.label ?? 'PocketLedger'),
   );
   /** Something in Sync needs a look (the banners say what; this marks the way there). */
-  const attention = $derived(syncState.status === 'error');
+  const attention = $derived(syncState.status === 'error' || syncState.status === 'signin');
 
   function search() {
     router.go('transactions');
@@ -168,6 +168,10 @@
       <div class="banner warn" role="status">
         <Icon name="folder" /> The browser needs your permission to read and save this folder again.
         <button class="btn small" type="button" onclick={() => allowFolder()}>Allow access</button>
+      </div>
+    {:else if syncState.status === 'signin'}
+      <div class="banner warn" role="status">
+        <Icon name="lock" /> {app.vault?.provider === 'dropbox' ? 'Dropbox' : 'GitHub'} needs you to sign in again. Your changes are kept on this device. <a href={href('settings')}>Sign in</a>
       </div>
     {:else if syncState.status === 'gone'}
       <div class="banner err" role="alert">

@@ -10,9 +10,10 @@ import Base from '../../../layouts/Base.astro';
 </Base>
 
 <script>
-  import { completeSignIn } from '../../../lib/auth';
+  import { completeSignIn, isInstallReturn } from '../../../lib/auth';
   import { authConfig } from '../../../lib/config';
-  completeSignIn(location.search, authConfig()).then(
+  if (isInstallReturn(location.search)) location.replace(`${(document.getElementById('back') as HTMLAnchorElement).href}#/settings?connect=github`);
+  else completeSignIn(location.search, authConfig()).then(
     ({ returnTo }) => location.replace(returnTo),
     (e: Error) => {
       const msg = document.getElementById('msg');

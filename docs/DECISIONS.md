@@ -452,3 +452,23 @@ part is on screen, and selected entries can be tagged together. A pattern in an
 (`include ~/x`, `../x`) can't be reached by a browser and are reported as missing.
 `tests/fidelity/cli.roundtrip.test.ts` takes in a folder with none of our names,
 changes it, and compares it with hledger 2.0 and 1.52 on the command line.
+
+## D-038 Sign in with a GitHub App
+
+**Context.** Connecting GitHub meant making a token by hand, and someone invited to a
+personal repository could only use a classic token that opens all of their
+repositories. A half-built OAuth App sign-in asked for the same (`repo`).
+
+**Decision.** Sign-in uses a GitHub App with one permission, Contents. People choose on
+GitHub which repositories it may use; the app lists those they may read (their own and
+those shared with them) and marks a public one. The OAuth App path is gone. GitHub
+requires a client secret even with PKCE, so the code and the renewals go through the
+optional worker; journals don't. A build without the three settings offers pasted tokens
+only.
+
+**Consequences.** A refresh token works once: a renewal is done by one tab under a Web
+Lock, re-reads what is stored, and stores the answer before using it
+(`src/lib/git/github-session.ts`). Only GitHub's `bad_refresh_token` counts as signed
+out; anything else is tried again. A refused sign-in or token is its own sync state
+(`signin`), for Dropbox as well, with edits kept until the person is signed in. Commits
+are made by the person signed in, so a shared journal's history says who did what.

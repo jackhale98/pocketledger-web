@@ -19,7 +19,7 @@ export interface Env {
   ALLOWED_ORIGINS: string;
   /** Optional comma-separated extra git hosts (self-hosted Gitea, GitLab, …). */
   EXTRA_GIT_HOSTS?: string;
-  /** GitHub OAuth App credentials (secrets) — only needed for "Sign in with GitHub". */
+  /** GitHub App credentials (secrets) — only needed for "Sign in with GitHub". */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
 }

@@ -1,18 +1,22 @@
 <script lang="ts">
   // Connect a journal stored in Dropbox or GitHub. Creates the vault, downloads its
   // files (first sync / clone), picks the root journal, and opens it.
+  import { tick, untrack } from 'svelte';
   import type { VaultRecord } from '$lib/contracts/storage';
-  import { beginSignIn, takeSignInResult } from '$lib/auth';
-  import { authConfig, dropboxAppKey, gitProxy, gitProxyIsPlaceholder } from '$lib/config';
+  import { takeSignInResult, type OAuthTokens } from '$lib/auth';
+  import { dropboxAppKey, githubApp, gitProxy, gitProxyIsPlaceholder } from '$lib/config';
+  import { RemoteAuthError } from '$lib/contracts/storage';
   import { DropboxProvider, DropboxSession } from '$lib/dropbox';
   // Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
   import { GitHubRestProvider } from '$lib/git/github-rest';
-  import { githubSecretKey } from '$lib/git/providers';
+  import { installUrl, listRepos, type GitHubRepo } from '$lib/git/github-repos';
   import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
   import { guessRootFile } from '$lib/vault';
+  import { canSignIn, signIn } from '../lib/signin';
   import { newJournalTemplate } from '../lib/template';
   import { app } from '../state/app.svelte';
   import { router } from '../state/router.svelte';
+  import { githubSession } from '../state/sync.svelte';
   import { toasts } from '../state/toast.svelte';
   import Sheet from './Sheet.svelte';
 
@@ -27,7 +31,7 @@
   let repo = $state('');
   let branch = $state('main');
   let tokenText = $state('');
-  let transport = $state<'rest' | 'git'>(gitProxyIsPlaceholder() ? 'rest' : 'git');
+  let transport = $state<'rest' | 'git'>('rest');
   let proxy = $state(gitProxy());
   let author = $state('PocketLedger');
   let email = $state('pocketledger@users.noreply.github.com');
@@ -39,7 +43,7 @@
   // Back from Dropbox sign-in?
   $effect(() => {
     if (kind !== 'dropbox') return;
-    const result = takeSignInResult();
+    const result = takeSignInResult({}, null);
     let pending: { name: string; folder: string } | null = null;
     try {
       pending = JSON.parse(sessionStorage.getItem(PENDING) ?? 'null');
@@ -79,6 +83,9 @@
     await app.refreshVaults();
     await app.openVault(rec.id);
     toasts.show(`Connected “${rec.name}” (${Object.keys(files).length} files)`, { tone: 'ok' });
+    // Closed first: a sheet closed by the change of page would go back to Settings.
+    open = false;
+    await tick();
     router.go('transactions');
   }
 
@@ -89,11 +96,73 @@
       return;
     }
     sessionStorage.setItem(PENDING, JSON.stringify({ name: name.trim() || 'Dropbox', folder: folder.trim() }));
-    const base = new URL(import.meta.env.BASE_URL.replace(/\/?$/, '/'), location.origin);
-    await beginSignIn('dropbox', authConfig(), {
-      redirectUri: new URL('auth/callback/', base).href,
-      returnTo: `${base.pathname}app/#/settings?connect=dropbox`,
-    });
+    await signIn('dropbox');
+  }
+
+  // ---- GitHub: sign in, then choose among the repositories the app was given
+  const HELD = 'pl:connect-github';
+  const signInOffered = canSignIn('github');
+  let byToken = $state(!signInOffered);
+  /** Signed in, repository not chosen yet. Kept for this tab, so that a trip to GitHub to choose repositories doesn't lose it. */
+  let held = $state.raw<OAuthTokens | null>(null);
+  let repos = $state.raw<GitHubRepo[] | null>(null);
+  let find = $state('');
+  let picked = $state.raw<GitHubRepo | null>(null);
+  const shown = $derived((repos ?? []).filter((r) => r.slug.toLowerCase().includes(find.trim().toLowerCase())));
+
+  function hold(tokens: OAuthTokens | null) {
+    held = tokens;
+    if (!tokens) repos = picked = null;
+    try {
+      if (tokens) sessionStorage.setItem(HELD, JSON.stringify(tokens));
+      else sessionStorage.removeItem(HELD);
+    } catch {
+      /* this page only */
+    }
+  }
+  $effect(() => {
+    // Once per visit: what it finds must not set it off again.
+    if (kind === 'github') untrack(resume);
+  });
+  function resume() {
+    const back = takeSignInResult({}, null);
+    if (back?.provider === 'github') hold(back.tokens);
+    else {
+      try {
+        held = JSON.parse(sessionStorage.getItem(HELD) ?? 'null');
+      } catch {
+        held = null;
+      }
+    }
+    if (held) void loadRepos();
+  }
+  async function loadRepos() {
+    if (!held) return;
+    busy = true;
+    error = '';
+    try {
+      repos = await listRepos(held.accessToken);
+    } catch (e) {
+      if (e instanceof RemoteAuthError) hold(null);
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
+  function startGitHub() {
+    error = '';
+    signIn('github').catch((e: Error) => (error = e.message));
+  }
+  function pick(r: GitHubRepo) {
+    picked = r;
+    void connectGitHub();
+  }
+  function leave() {
+    hold(null);
+    byToken = !signInOffered;
+    empty = false;
+    error = '';
+    router.go('settings');
   }
 
   let retryDropbox = $state.raw<(() => void) | null>(null);
@@ -133,32 +202,36 @@
     error = '';
     empty = false;
     let made: VaultRecord | null = null;
+    const chosen = held ? picked : null;
+    const place = chosen?.slug ?? repo.trim();
+    const how = chosen ? 'rest' : transport;
     try {
       const rec: VaultRecord = {
         id: crypto.randomUUID(),
-        name: name.trim() || repo.split('/').pop()?.replace(/\.git$/, '') || 'GitHub',
+        name: (chosen ? chosen.name : name.trim()) || repo.split('/').pop()?.replace(/\.git$/, '') || 'GitHub',
         provider: 'github',
         rootFile: 'main.journal',
         createdAt: Date.now(),
         lastOpenedAt: Date.now(),
         remote: {
           kind: 'github',
-          url: repo.trim().startsWith('http') ? repo.trim() : `https://github.com/${repo.trim().replace(/\.git$/, '')}.git`,
-          branch: branch.trim() || 'main',
+          url: place.startsWith('http') ? place : `https://github.com/${place.replace(/\.git$/, '')}.git`,
+          branch: chosen?.branch ?? (branch.trim() || 'main'),
           proxy: proxy.trim(),
           author: { name: author.trim(), email: email.trim() },
-          transport,
+          transport: how,
         },
       };
       await store().putVault(rec);
       made = rec;
-      await store().setSecret(githubSecretKey(rec.id), tokenText.trim());
-      const token = () => tokenText.trim();
-      if (transport === 'rest') {
-        await new VaultSyncEngine({ store: store() }).sync(rec, GitHubRestProvider.fromRemote(rec.remote as never, token));
+      const session = githubSession(rec.id);
+      if (chosen && held) await session.save(held);
+      else await session.savePersonalToken(tokenText.trim());
+      if (how === 'rest') {
+        await new VaultSyncEngine({ store: store() }).sync(rec, GitHubRestProvider.fromRemote(rec.remote as never, session.token));
       } else {
         const { openGitWorkspace } = await import('$lib/git/browser');
-        const ws = openGitWorkspace(rec, token);
+        const ws = openGitWorkspace(rec, () => session.token());
         await ws.clone();
         const files = await ws.readFiles();
         await store().putFiles(
@@ -168,6 +241,8 @@
       }
       await finalize(rec, create);
       tokenText = '';
+      // The journal has the tokens now. A refresh token works once, so nothing else may keep them.
+      hold(null);
     } catch (e) {
       if (made) await discard(made);
       error = (e as Error).message;
@@ -177,7 +252,7 @@
   }
 </script>
 
-<Sheet bind:open title={kind === 'github' ? 'Connect GitHub' : 'Connect Dropbox'} onclose={() => router.go('settings')}>
+<Sheet bind:open title={kind === 'github' ? 'Connect GitHub' : 'Connect Dropbox'} onclose={leave}>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   {#if empty && !busy && (kind === 'github' || retryDropbox)}
     <p><button class="btn small" type="button" onclick={() => (kind === 'github' ? void connectGitHub(true) : retryDropbox?.())}>Start a new journal there</button></p>
@@ -188,6 +263,34 @@
       <label class="field"><span>Folder in Dropbox</span><input class="input mono" bind:value={folder} placeholder="/hledger" /></label>
       <p class="muted small">You'll sign in on dropbox.com. The access token stays in this browser. PocketLedger syncs journal, rules, CSV, price and time files in that folder.</p>
     </form>
+  {:else if !byToken && !held}
+    <p>You choose on GitHub which repositories PocketLedger may use. It can't see any others.</p>
+    <p class="muted small">Signing in goes through a small helper run by this site, which keeps nothing. Your journal goes straight between this browser and GitHub.</p>
+    <p><button class="link" type="button" onclick={() => (byToken = true)}>Use an access token instead</button></p>
+  {:else if !byToken}
+    {#if !repos}
+      {#if busy}<p class="muted" role="status">Looking for your repositories…</p>{/if}
+    {:else if !repos.length}
+      <p>PocketLedger hasn't been given a repository yet. Choose the one for your journal on GitHub, then come back here.</p>
+      <p class="muted small">None yet? <a href="https://github.com/new?name=finances&visibility=private" target="_blank" rel="noreferrer">Create a private one</a> first. If someone shares their journal with you, accept their invitation on GitHub, then check again.</p>
+    {:else}
+      <p id="repos-h">Which repository is your journal in?</p>
+      {#if repos.length > 8}<input class="input" type="search" aria-label="Find a repository" placeholder="Find" bind:value={find} />{/if}
+      <ul class="repos" aria-labelledby="repos-h">
+        {#each shown as r (r.slug)}
+          <li><button type="button" onclick={() => pick(r)} disabled={busy || !r.canWrite}>
+            <strong>{r.name}</strong>
+            <small class="muted">{r.slug.split('/')[0]}{r.canWrite ? '' : ', which you can only look at'}{#if !r.private}, <mark>public: anyone can read it</mark>{/if}{busy && picked === r ? ', downloading…' : ''}</small>
+          </button></li>
+        {/each}
+      </ul>
+    {/if}
+    {#if repos || error}
+      <p class="row">
+        {#if githubApp()}<a class={repos?.length ? 'link' : 'btn small primary'} href={installUrl(githubApp()!)}>Choose repositories on GitHub</a>{/if}
+        <button class={repos?.length ? 'link' : 'btn small'} type="button" onclick={loadRepos} disabled={busy}>Check again</button>
+      </p>
+    {/if}
   {:else}
     <form class="form" onsubmit={(e) => { e.preventDefault(); void connectGitHub(); }}>
       <label class="field"><span>Repository</span><input class="input mono" bind:value={repo} placeholder="owner/finances" required /></label>
@@ -213,9 +316,11 @@
     </form>
   {/if}
   {#snippet footer()}
-    <button class="btn" type="button" onclick={() => router.go('settings')}>Cancel</button>
+    <button class="btn" type="button" onclick={leave}>Cancel</button>
     {#if kind === 'dropbox'}
       <button class="btn primary" type="button" onclick={startDropbox} disabled={busy}>{busy ? 'Downloading…' : 'Sign in with Dropbox'}</button>
+    {:else if !byToken}
+      {#if !held}<button class="btn primary" type="button" onclick={startGitHub}>Sign in with GitHub</button>{/if}
     {:else}
       <button class="btn primary" type="button" onclick={() => connectGitHub()} disabled={busy || !repo.trim() || !tokenText.trim()}>{busy ? 'Downloading…' : 'Connect'}</button>
     {/if}
@@ -228,7 +333,12 @@
   fieldset { border: 0; padding: 0; margin: 0; }
   .radio { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fs-s); padding: 6px 0; }
   .radio input { margin-top: 1px; }
-  .small { font-size: var(--fs-xs); }
+  .small, small { font-size: var(--fs-xs); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  .repos { list-style: none; margin: 0 0 12px; padding: 0; border-top: 1px solid var(--border); }
+  .repos button { width: 100%; display: grid; padding: 11px 0; border: 0; border-bottom: 1px solid var(--border); background: none; text-align: left; overflow-wrap: anywhere; }
+  .repos button:not(:disabled):hover strong { text-decoration: underline; }
+  .repos button:disabled strong { color: var(--text-3); }
   .err { border-left: 4px solid var(--neg); padding: 2px 0 2px 14px; color: var(--neg); font-size: var(--fs-s); }
   .warn { color: var(--warn); }
   code { font-family: var(--mono); }

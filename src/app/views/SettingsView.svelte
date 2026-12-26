@@ -9,6 +9,7 @@
   import { guessRootFile, isJournalFile } from '$lib/vault';
   import { chosenFolder, chosenTexts } from '../lib/chosen';
   import { newJournalTemplate } from '../lib/template';
+  import { canSignIn } from '../lib/signin';
   import { bookFilter, guessSets } from '../lib/books';
   import type { Books } from '$lib/contracts/storage';
   import Sheet from '../components/Sheet.svelte';
@@ -278,7 +279,7 @@
 
 <section aria-labelledby="s-h">
   <h2 id="s-h" class="rule">Storage and privacy</h2>
-  <p>Your journals stay in this browser{app.vault?.provider === 'dropbox' || app.vault?.provider === 'github' ? ' and the service you connected' : ''}. PocketLedger has no server and no analytics, and never downloads prices.</p>
+  <p>Your journals stay in this browser{app.vault?.provider === 'dropbox' || app.vault?.provider === 'github' ? ' and the service you connected' : ''}. No PocketLedger server sees them, there are no analytics, and prices are never downloaded.</p>
   <p class="muted sm">{persisted ? 'The browser has agreed not to clear them automatically.' : 'The browser may clear them when space runs low.'} {usage}</p>
   {#if !persisted}<button class="btn small" type="button" onclick={async () => (persisted = await persistStorage())}>Ask the browser to keep them</button>{/if}
   {#if isIOS() && !isStandalone()}
@@ -308,8 +309,10 @@
 <Sheet bind:open={addOpen} title="Add a journal">
   <div class="choices">
     <button class="choice" type="button" onclick={() => (newOpen = true)}><strong>Start a new journal</strong><small>With common accounts ready to use</small></button>
-    <button class="choice" type="button" onclick={() => { addOpen = false; router.go('settings', '', { connect: 'dropbox' }); }}><strong>Dropbox</strong><small>Keeps a folder in step on all your devices</small></button>
-    <button class="choice" type="button" onclick={() => { addOpen = false; router.go('settings', '', { connect: 'github' }); }}><strong>GitHub</strong><small>A repository, with every change as a commit</small></button>
+    {#if canSignIn('dropbox')}
+      <button class="choice" type="button" onclick={() => { addOpen = false; router.go('settings', '', { connect: 'dropbox' }); }}><strong>Dropbox</strong><small>Keeps a folder in step on all your devices</small></button>
+    {/if}
+    <button class="choice" type="button" onclick={() => { addOpen = false; router.go('settings', '', { connect: 'github' }); }}><strong>GitHub</strong><small>In step on all your devices, with every change on record</small></button>
     {#if canFsa}
       <button class="choice" type="button" onclick={openFolder}><strong>A folder on this computer</strong><small>Edits the files where they are</small></button>
     {/if}

@@ -42,9 +42,14 @@ export function gitProxyIsPlaceholder(): boolean {
   return gitProxy() === DEFAULT_GIT_PROXY;
 }
 
-/** GitHub OAuth App client id (optional; PATs work without it). Sign-in also needs the worker. */
+/** GitHub App client id (optional; pasted tokens work without it). Sign-in also needs the worker. */
 export function githubClientId(): string | undefined {
   return str('PUBLIC_GITHUB_CLIENT_ID');
+}
+
+/** The GitHub App's name in its address, `github.com/apps/<name>`: where people choose its repositories. */
+export function githubApp(): string | undefined {
+  return str('PUBLIC_GITHUB_APP');
 }
 
 /** Everything sign-in needs, in one object (pass explicit values in tests). */
@@ -56,5 +61,5 @@ export interface AuthConfig {
 }
 
 export function authConfig(): AuthConfig {
-  return { dropboxAppKey: dropboxAppKey(), githubClientId: githubClientId(), worker: gitProxy() };
+  return { dropboxAppKey: dropboxAppKey(), githubClientId: githubClientId(), worker: gitProxyIsPlaceholder() ? undefined : gitProxy() };
 }

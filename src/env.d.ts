@@ -3,6 +3,7 @@ interface ImportMetaEnv {
   readonly PUBLIC_GIT_PROXY?: string;
   readonly PUBLIC_DROPBOX_APP_KEY?: string;
   readonly PUBLIC_GITHUB_CLIENT_ID?: string;
+  readonly PUBLIC_GITHUB_APP?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;

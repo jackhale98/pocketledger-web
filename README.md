@@ -79,9 +79,11 @@ Layout and contracts: [docs/ENGINE.md](docs/ENGINE.md), [docs/WRITER.md](docs/WR
 [docs/SYNC.md](docs/SYNC.md), [docs/DECISIONS.md](docs/DECISIONS.md).
 
 Deploys to GitHub Pages from `main` (`.github/workflows/pages.yml`). Set
-repository variables `PUBLIC_DROPBOX_APP_KEY` and `PUBLIC_GIT_PROXY` to enable
-Dropbox and git sync — see [docs/setup-cloud-storage.md](docs/setup-cloud-storage.md)
-and [docs/setup-git-providers.md](docs/setup-git-providers.md).
+repository variables to offer Dropbox (`PUBLIC_DROPBOX_APP_KEY`, see
+[docs/setup-cloud-storage.md](docs/setup-cloud-storage.md)) and "Sign in with GitHub"
+(`PUBLIC_GITHUB_CLIENT_ID`, `PUBLIC_GITHUB_APP`, `PUBLIC_GIT_PROXY`, see
+[docs/setup-git-providers.md](docs/setup-git-providers.md#sign-in-with-github)). Without
+them GitHub works with a pasted token. The browser tests need `npm run build:test`.
 
 ## Licence
 

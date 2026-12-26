@@ -24,7 +24,7 @@
     <li>
       <a href={href(n.view)}>
         <span><strong>{n.label}</strong><small class="muted">{DESC[n.view] ?? ''}</small></span>
-        {#if n.view === 'settings' && syncState.status === 'error'}<mark>Sync needs a look</mark>{/if}
+        {#if n.view === 'settings' && (syncState.status === 'error' || syncState.status === 'signin')}<mark>Sync needs a look</mark>{/if}
         <Icon name="chevron-right" size={18} />
       </a>
     </li>

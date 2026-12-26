@@ -24,8 +24,9 @@ jobs:
         run: npm run check
       - name: Unit, fidelity and engine golden tests
         run: npm test
+      # As the site is built, plus a pretend GitHub App for the sign-in tests.
       - name: Build
-        run: npm run build
+        run: npm run build:test
       - name: Bundle size budget
         run: npm run size
       - name: Install Playwright browsers

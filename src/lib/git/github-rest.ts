@@ -24,8 +24,8 @@ export interface GitHubRestOptions {
   owner: string;
   repo: string;
   branch: string;
-  /** Fine-grained PAT (Contents: read & write) or OAuth token. */
-  token: () => string | null | Promise<string | null>;
+  /** The person's token. `refused` is one GitHub just said no to: another answer is tried once. */
+  token: (refused?: string) => string | null | Promise<string | null>;
   /** Commit author/committer; GitHub uses the token's user when omitted. */
   author?: { name: string; email: string } | undefined;
   /** Commit message for each write/delete. */
@@ -91,8 +91,8 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
     return `${this.#api}/repos/${encodeURIComponent(this.#o.owner)}/${encodeURIComponent(this.#o.repo)}`;
   }
 
-  async #call(url: string, init: RequestInit = {}): Promise<Response> {
-    const token = await this.#o.token();
+  async #call(url: string, init: RequestInit = {}, refused?: string): Promise<Response> {
+    const token = await this.#o.token(refused);
     const res = await this.#fetch(url, {
       // GitHub marks API responses cacheable for 60 s; sync must see the latest.
       cache: 'no-store',
@@ -106,7 +106,13 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
         ...(init.headers as Record<string, string> | undefined),
       },
     });
-    if (res.status === 401) throw new RemoteAuthError('GitHub refused the access token.');
+    if (res.status === 401) {
+      if (token && !refused) {
+        const other = await this.#o.token(token);
+        if (other && other !== token) return this.#call(url, init, token);
+      }
+      throw new RemoteAuthError('GitHub refused the access token. It may have expired.');
+    }
     if (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0')
       throw new RemoteError(403, 'API rate limit exceeded; try again later', 'GitHub');
     return res;
@@ -132,7 +138,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
     const message = await this.#message(res);
     if (res.status === 403)
       throw new RemoteAuthError(
-        `GitHub: ${message || 'forbidden'} — the token needs Contents read/write on ${this.#o.owner}/${this.#o.repo}.`,
+        `GitHub says no: ${message || 'forbidden'}. Reading and writing files in ${this.#o.owner}/${this.#o.repo} has to be allowed.`,
       );
     throw new RemoteError(res.status, message, 'GitHub');
   }

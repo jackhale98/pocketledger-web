@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { FileConflict } from '$lib/contracts/storage';
   import { app } from '../state/app.svelte';
-  import { syncState, syncNow, gitCommit, gitPull, gitPush, refreshGit, resolveConflict, checkResolution, uploadAgain, allowFolder } from '../state/sync.svelte';
+  import { syncState, syncNow, gitCommit, gitPull, gitPush, refreshGit, resolveConflict, checkResolution, uploadAgain, allowFolder, replaceToken } from '../state/sync.svelte';
+  import { canSignIn, signIn } from '../lib/signin';
   import ConflictPicker from './ConflictPicker.svelte';
   import Sheet from './Sheet.svelte';
 
@@ -23,6 +24,15 @@
       busy = false;
     }
   }
+  // ---- Dropbox or GitHub no longer accepts the sign-in or token
+  let newToken = $state('');
+  let failed = $state('');
+  const where = $derived(v?.provider === 'dropbox' ? ('dropbox' as const) : ('github' as const));
+  async function again() {
+    failed = '';
+    await signIn(where, v!.id).catch((e: Error) => (failed = e.message));
+  }
+
   function openResolver(c: FileConflict) {
     resolving = c;
     resolvedText = null;
@@ -43,7 +53,7 @@
 </script>
 
 <section aria-labelledby="sync-h">
-  <h2 id="sync-h">Sync <span class="state">{#if syncState.status === 'syncing'}Syncing…{:else if syncState.status === 'offline'}Offline{:else if syncState.status === 'error' || syncState.status === 'gone'}<mark>Not syncing</mark>{:else if syncState.status === 'permission'}<mark>Needs permission</mark>{:else if v?.provider === 'dropbox' || v?.provider === 'github'}Connected{/if}</span></h2>
+  <h2 id="sync-h">Sync <span class="state">{#if syncState.status === 'syncing'}Syncing…{:else if syncState.status === 'offline'}Offline{:else if syncState.status === 'error' || syncState.status === 'gone'}<mark>Not syncing</mark>{:else if syncState.status === 'signin'}<mark>Signed out</mark>{:else if syncState.status === 'permission'}<mark>Needs permission</mark>{:else if v?.provider === 'dropbox' || v?.provider === 'github'}Connected{/if}</span></h2>
 
   {#if v?.provider === 'local'}
     <p class="muted">This journal lives only in this browser. Download files from <a href="#/files">Files</a>, or add it again from Dropbox or GitHub to sync between devices.</p>
@@ -84,6 +94,20 @@
       <button class="btn small" type="button" onclick={() => run(() => gitPull())} disabled={busy}>Pull</button>
       <button class="btn small" type="button" onclick={() => run(gitPush)} disabled={busy || !syncState.git?.ahead}>Push</button>
       <button class="btn small ghost" type="button" onclick={() => run(() => refreshGit(true))} disabled={busy}>Refresh</button>
+    </div>
+  {/if}
+
+  {#if syncState.status === 'signin'}
+    <div class="warnbox" role="alert">
+      <strong>Your changes are kept here and upload once you are signed in.</strong>
+      {#if canSignIn(where)}<button class="btn small primary" type="button" onclick={again}>Sign in with {where === 'dropbox' ? 'Dropbox' : 'GitHub'}</button>{/if}
+      {#if failed}<p class="neg small">{failed}</p>{/if}
+      {#if where === 'github'}
+        <form class="row" onsubmit={(e) => { e.preventDefault(); void run(() => replaceToken(newToken.trim())).then(() => (newToken = '')); }}>
+          <input class="input" type="password" autocomplete="off" aria-label="New access token" placeholder="New access token" bind:value={newToken} />
+          <button class="btn small" type="submit" disabled={busy || !newToken.trim()}>Use this token</button>
+        </form>
+      {/if}
     </div>
   {/if}
 
@@ -132,6 +156,7 @@
   .row .input { flex: 1; min-width: 160px; }
   .changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   .warnbox { width: 100%; border-left: 4px solid var(--hi); padding: 4px 0 4px 14px; display: grid; gap: 8px; justify-items: start; }
+  .warnbox form { width: 100%; }
   .warnbox ul { width: 100%; list-style: none; padding: 0; margin: 0; }
   .warnbox li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
   pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--fs-xs); }

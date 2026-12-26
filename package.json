@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "build:test": "PUBLIC_GITHUB_CLIENT_ID=test-client PUBLIC_GITHUB_APP=pocketledger-test PUBLIC_GIT_PROXY=https://signin.test astro build",
     "preview": "astro preview",
     "fetch:engine": "sh engine/scripts/fetch.sh",
     "check": "astro check && svelte-check --tsconfig ./tsconfig.json --threshold error",

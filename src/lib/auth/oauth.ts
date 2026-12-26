@@ -50,8 +50,6 @@ export interface SignInRequest {
   returnTo: string;
   /** Re-authenticating an existing vault. */
   vaultId?: string;
-  /** GitHub OAuth App scopes (default `repo`; ignored by GitHub Apps). */
-  scope?: string;
 }
 
 export interface OAuthDeps {
@@ -80,16 +78,16 @@ export function githubAuthorizeUrl(
   redirectUri: string,
   state: string,
   challenge: string,
-  scope = 'repo',
 ): string {
   const url = new URL(GITHUB_AUTHORIZE);
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('state', state);
-  url.searchParams.set('scope', scope);
+  // What the app may touch is chosen repository by repository on GitHub, not here;
+  // this only asks for a token that expires and can be renewed.
+  url.searchParams.set('scope', 'offline_access');
   url.searchParams.set('code_challenge', challenge);
   url.searchParams.set('code_challenge_method', 'S256');
-  url.searchParams.set('allow_signup', 'false');
   return url.toString();
 }
 
@@ -130,7 +128,6 @@ export async function prepareSignIn(
       request.redirectUri,
       pending.state,
       challenge,
-      request.scope,
     );
   }
   storageOf(deps).setItem(PENDING_KEY, JSON.stringify(pending));
@@ -157,6 +154,17 @@ export function hasPendingSignIn(deps: OAuthDeps = {}): boolean {
   }
 }
 
+/** A refusal from the provider, with its own code for it. */
+export class SignInError extends Error {
+  override name = 'SignInError';
+  constructor(
+    readonly code: string,
+    description?: string,
+  ) {
+    super(description || code || 'Sign-in failed');
+  }
+}
+
 interface TokenResponse {
   access_token?: string;
   refresh_token?: string;
@@ -166,7 +174,7 @@ interface TokenResponse {
 }
 
 function toTokens(body: TokenResponse, now: number, keepRefresh: string | null = null): OAuthTokens {
-  if (!body.access_token) throw new Error(body.error_description || body.error || 'Sign-in failed');
+  if (!body.access_token) throw new SignInError(body.error ?? '', body.error_description);
   const expires = Number(body.expires_in ?? 0);
   return {
     accessToken: body.access_token,
@@ -275,14 +283,25 @@ export async function completeSignIn(
   return { result, returnTo: safeReturn(pending.returnTo) };
 }
 
-/** Pick up the tokens the callback page left (once). */
-export function takeSignInResult(deps: OAuthDeps = {}): SignInResult | null {
+/** GitHub sends people here too after they chose repositories for the app; there is no sign-in to finish then. */
+export function isInstallReturn(params: URLSearchParams | string): boolean {
+  const search = typeof params === 'string' ? new URLSearchParams(params) : params;
+  return search.has('setup_action') && !search.has('code');
+}
+
+/**
+ * Pick up the tokens the callback page left (once). `vaultId`: only those of someone who
+ * signed in again for that vault; `null`: only those of a new connection.
+ */
+export function takeSignInResult(deps: OAuthDeps = {}, vaultId?: string | null): SignInResult | null {
   try {
     const storage = storageOf(deps);
     const raw = storage.getItem(RESULT_KEY);
     if (!raw) return null;
+    const result = JSON.parse(raw) as SignInResult;
+    if (vaultId !== undefined && result.vaultId !== vaultId) return null;
     storage.removeItem(RESULT_KEY);
-    return JSON.parse(raw) as SignInResult;
+    return result;
   } catch {
     return null;
   }

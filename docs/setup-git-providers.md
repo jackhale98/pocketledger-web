@@ -11,8 +11,9 @@ PocketLedger can keep a vault in a GitHub repository in two ways
 | Workflow | automatic sync like Dropbox; each changed file is one commit | explicit commit / pull / push, history, diffs |
 | Good for | "just keep my journal on GitHub" | people who want git |
 
-Both authenticate with a **personal access token** (PAT). Optional "Sign in
-with GitHub" needs the worker too.
+Both authenticate with a **personal access token** (PAT). With
+["Sign in with GitHub"](#sign-in-with-github) set up, REST mode needs no token
+made by hand.
 
 ## Personal access token
 
@@ -23,14 +24,15 @@ Create a **fine-grained** token at
 * **Repository access**: *Only select repositories* → your ledger repository.
 * **Repository permissions**: **Contents: Read and write**. (Metadata:
   Read-only is added automatically.) Nothing else.
-* Expiration: your choice; PocketLedger asks for a new token when GitHub
-  starts refusing it.
+* Expiration: your choice; when GitHub starts refusing it, Settings → Sync asks
+  for a new one.
 
 A classic token with the `repo` scope also works but grants access to all
 your repositories — prefer fine-grained.
 
 **Sharing a journal.** Invite the other person to the repository (Settings →
-Collaborators); each of you then connects with your own token. GitHub does not
+Collaborators). With "Sign in with GitHub" they accept the invitation, sign in and
+choose the repository. With tokens, each of you connects with your own. GitHub does not
 offer fine-grained tokens for a repository that belongs to someone else's
 personal account, so the invited person needs a *classic* token with the `repo`
 scope, or the repository has to belong to an organisation you are both in.
@@ -88,24 +90,74 @@ npx wrangler deploy
 Self-hosted git server (Gitea, GitLab CE…): add its host name to
 `EXTRA_GIT_HOSTS` (it must be reachable over HTTPS).
 
-## Optional: "Sign in with GitHub"
+## "Sign in with GitHub"
 
-Instead of pasting a PAT, people can sign in with an OAuth App:
+With a **GitHub App**, people sign in on github.com and choose there which
+repositories PocketLedger may use, instead of making a token by hand. It suits
+sharing too: the owner of a repository gives the app access to it once, and
+anyone they invited to that repository only has to sign in. Without the
+settings below, the app asks for a personal access token as before.
 
-1. GitHub → Settings → Developer settings → **OAuth Apps** → New.
-   *Homepage URL*: your site. *Authorization callback URL*:
-   `https://<your site>/auth/callback/`.
-2. Put the credentials on the worker (secrets, never vars):
-   `npx wrangler secret put GITHUB_CLIENT_ID`,
-   `npx wrangler secret put GITHUB_CLIENT_SECRET`.
-3. Build the site with `PUBLIC_GITHUB_CLIENT_ID=<client id>` (and
-   `PUBLIC_GIT_PROXY` pointing at that worker).
+GitHub hands out tokens only to someone who knows the app's *client secret*,
+which a website can't keep. The worker in `worker/` holds it: the browser sends
+it the sign-in code and gets the token back. Journals never pass through it;
+they go straight between the browser and `api.github.com`.
 
-The browser sends the code (with its PKCE verifier) to
-`<worker>/oauth/github`; the worker adds the secret, calls GitHub and returns
-GitHub's answer unchanged. OAuth Apps request the `repo` scope (all your
-repositories); a GitHub App with fine-grained installation access is a
-possible later improvement.
+**1. Create the app.** Open this address, with your site in place of
+`https://you.github.io/pocketledger-web/` (it appears four times), check the
+form and press *Create GitHub App*:
+
+```
+https://github.com/settings/apps/new?name=PocketLedger-you&url=https://you.github.io/pocketledger-web/&callback_urls[]=https://you.github.io/pocketledger-web/auth/callback/&setup_url=https://you.github.io/pocketledger-web/auth/callback/&setup_on_update=true&public=true&webhook_active=false&contents=write
+```
+
+or fill it in under Settings → Developer settings → GitHub Apps → New:
+
+| Field | Value |
+| --- | --- |
+| GitHub App name | anything not taken yet; people see it when they sign in |
+| Homepage URL | your site |
+| Callback URL | `https://<your site>/auth/callback/` |
+| Expire user authorization tokens | on |
+| Request user authorization (OAuth) during installation | off |
+| Enable Device Flow | off |
+| Setup URL | `https://<your site>/auth/callback/`, with *Redirect on update* on |
+| Webhook, Active | off |
+| Repository permissions | **Contents: Read and write**. Nothing else (Metadata: Read-only is added) |
+| Where can it be installed | *Any account*, so that others can use it with their repositories |
+
+Then *Generate a new client secret* and keep the page open.
+
+**2. Deploy the worker** with your site in `ALLOWED_ORIGINS` (only the origin,
+`https://you.github.io`; see above) and give it the app's credentials. They are
+secrets: type them where these commands ask, nowhere else.
+
+```sh
+cd worker
+npx wrangler secret put GITHUB_CLIENT_ID
+npx wrangler secret put GITHUB_CLIENT_SECRET
+```
+
+**3. Tell the site.** On GitHub, in the repository the site is built from:
+Settings → Secrets and variables → Actions → **Variables**:
+
+| Variable | Value |
+| --- | --- |
+| `PUBLIC_GITHUB_CLIENT_ID` | the app's client ID (`Iv…`; not secret) |
+| `PUBLIC_GITHUB_APP` | the app's name as in its address, `github.com/apps/<this>` |
+| `PUBLIC_GIT_PROXY` | the worker's address |
+
+and run the *Deploy to GitHub Pages* workflow again.
+
+**How the tokens behave.** A token lasts eight hours. The app renews it through
+the worker with a refresh token that works once and lasts six months, so someone
+who opens the app now and then stays signed in. Both are kept only in that
+browser, with the journal, and are deleted with it. If GitHub stops accepting
+them, edits wait on the device and Settings → Sync offers to sign in again. To
+withdraw access: GitHub → Settings → Applications.
+
+An app can use only what it was given *and* the person signed in may use, so an
+invited person never sees more than their invitation covers.
 
 ## Build-time variables (summary)
 
@@ -113,4 +165,5 @@ possible later improvement.
 | --- | --- | --- |
 | `PUBLIC_DROPBOX_APP_KEY` | Dropbox sign-in | unset → no Dropbox |
 | `PUBLIC_GIT_PROXY` | git-mode CORS proxy and GitHub OAuth worker | placeholder (see above) |
-| `PUBLIC_GITHUB_CLIENT_ID` | "Sign in with GitHub" | unset → PAT only |
+| `PUBLIC_GITHUB_CLIENT_ID` | "Sign in with GitHub" (needs `PUBLIC_GIT_PROXY` too) | unset → PAT only |
+| `PUBLIC_GITHUB_APP` | where people choose the app's repositories | unset → no link to that page |

@@ -60,11 +60,10 @@ PUBLIC_GIT_PROXY=https://pocketledger-proxy.<you>.workers.dev npm run build
 
 ### Sign in with GitHub (optional)
 
-1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.
-   *Authorization callback URL*: `https://<your site>/auth/callback/`.
-2. `npx wrangler secret put GITHUB_CLIENT_ID` and
-   `npx wrangler secret put GITHUB_CLIENT_SECRET`.
-3. Build the site with `PUBLIC_GITHUB_CLIENT_ID=<client id>`.
+Create a GitHub App and put its credentials here with
+`npx wrangler secret put GITHUB_CLIENT_ID` and
+`npx wrangler secret put GITHUB_CLIENT_SECRET`. The whole set-up is in
+[docs/setup-git-providers.md](../docs/setup-git-providers.md#sign-in-with-github).
 
 ## Local development
 

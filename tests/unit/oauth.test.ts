@@ -3,6 +3,7 @@ import {
   availableSignIns,
   completeSignIn,
   hasPendingSignIn,
+  isInstallReturn,
   needsRefresh,
   PENDING_KEY,
   PENDING_TTL,
@@ -87,18 +88,22 @@ describe('sign-in flow', () => {
     const form = Object.fromEntries(new URLSearchParams(calls[0]!.init.body as string));
     expect(form).toMatchObject({ code: 'abc', code_verifier: pending.verifier, client_id: 'dbkey' });
     expect(hasPendingSignIn(d)).toBe(false);
-    expect(takeSignInResult(d)).toEqual(out.result);
+    // Someone signing in again for another vault doesn't pick these up.
+    expect(takeSignInResult(d, 'v1')).toBeNull();
+    expect(takeSignInResult(d, null)).toEqual(out.result);
     expect(takeSignInResult(d)).toBeNull();
   });
 
   it('GitHub: exchanges the code through the worker', async () => {
     const d = deps();
     const url = new URL(
-      await prepareSignIn('github', config, { ...request, vaultId: 'v9', scope: 'repo' }, d),
+      await prepareSignIn('github', config, { ...request, vaultId: 'v9' }, d),
     );
     expect(url.origin + url.pathname).toBe('https://github.com/login/oauth/authorize');
     expect(url.searchParams.get('client_id')).toBe('ghid');
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    // Never the old `repo` scope, which is every repository someone has.
+    expect(url.searchParams.get('scope')).toBe('offline_access');
     const { state, verifier } = JSON.parse(d.storage.getItem(PENDING_KEY)!);
     // GitHub can answer form-encoded.
     const { calls, fetcher } = fakeFetch([
@@ -155,6 +160,12 @@ describe('sign-in flow', () => {
       'bad_verification_code',
     );
     expect(takeSignInResult(d)).toBeNull();
+  });
+
+  it('knows a return from choosing repositories from a sign-in', () => {
+    expect(isInstallReturn('?installation_id=1&setup_action=install')).toBe(true);
+    expect(isInstallReturn('?installation_id=1&setup_action=install&code=c&state=s')).toBe(false);
+    expect(isInstallReturn('?code=c&state=s')).toBe(false);
   });
 
   it('refuses providers this build lacks', async () => {
