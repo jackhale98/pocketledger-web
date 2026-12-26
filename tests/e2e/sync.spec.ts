@@ -151,7 +151,7 @@ test('a public repository is asked about before anything is fetched', async ({ p
   await expect(page.getByText(/Connected “/)).toBeVisible();
 });
 
-test('a repository on another host: PocketLedger says it cannot tell', async ({ page }) => {
+test('by hand: a repository on another host is asked about, and a proxy has to be one’s own', async ({ page }) => {
   await openDemo(page);
   await go(page, 'settings?connect=github');
   const d = page.getByRole('dialog', { name: 'Connect GitHub' });
@@ -161,6 +161,17 @@ test('a repository on another host: PocketLedger says it cannot tell', async ({ 
   await d.getByRole('radio', { name: /By hand/ }).check();
   await d.getByRole('button', { name: 'Connect' }).click();
   await expect(d.getByRole('heading', { name: 'Is someone/finances private?' })).toBeVisible();
+  await d.getByRole('button', { name: 'Choose another' }).click();
+
+  // The proxy sees the token: without one of their own, nothing is asked of anyone.
+  const asked: string[] = [];
+  page.on('request', (r) => asked.push(r.url()));
+  for (const none of ['', 'https://pocketledger-proxy.example.workers.dev']) {
+    await d.getByLabel('CORS proxy').fill(none);
+    await d.getByRole('button', { name: 'Connect' }).click();
+    await expect(d.getByRole('alert')).toContainText('needs a proxy of your own');
+  }
+  expect(asked.filter((u) => !u.startsWith(new URL(page.url()).origin))).toEqual([]);
   await d.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('region', { name: 'Journals' }).getByRole('button', { name: /^Remove/ })).toHaveCount(0);
 });

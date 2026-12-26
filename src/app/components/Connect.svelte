@@ -4,13 +4,13 @@
   import { tick, untrack } from 'svelte';
   import type { VaultRecord } from '$lib/contracts/storage';
   import { takeSignInResult, type OAuthTokens } from '$lib/auth';
-  import { dropboxAppKey, githubApp, gitProxy, gitProxyIsPlaceholder } from '$lib/config';
+  import { dropboxAppKey, githubApp, gitProxy } from '$lib/config';
   import { RemoteAuthError } from '$lib/contracts/storage';
   import { DropboxProvider, DropboxSession } from '$lib/dropbox';
   // Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
   import { GitHubRestProvider } from '$lib/git/github-rest';
   import { installUrl, isPublic, listRepos, type GitHubRepo } from '$lib/git/github-repos';
-  import { parseRepo } from '$lib/git/providers';
+  import { parseRepo, proxyProblem } from '$lib/git/providers';
   import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
   import { guessRootFile } from '$lib/vault';
   import { canSignIn, signIn } from '../lib/signin';
@@ -235,6 +235,8 @@
     const how = chosen ? 'rest' : transport;
     const url = place.startsWith('http') ? place : `https://github.com/${place.replace(/\.git$/, '')}.git`;
     try {
+      const problem = how === 'git' ? proxyProblem(proxy) : null;
+      if (problem) throw new Error(problem);
       if (await doubtful(place, url, how, chosen && held ? held.accessToken : tokenText.trim())) return;
       const rec: VaultRecord = {
         id: crypto.randomUUID(),
@@ -247,7 +249,7 @@
           kind: 'github',
           url,
           branch: chosen?.branch ?? (branch.trim() || 'main'),
-          proxy: proxy.trim(),
+          proxy: how === 'git' ? proxy.trim() : '',
           author: { name: author.trim(), email: email.trim() },
           transport: how,
         },
@@ -347,8 +349,9 @@
         <label class="radio"><input type="radio" bind:group={transport} value="git" /> <span><strong>By hand</strong>. A real clone: you commit, pull and push. Needs a proxy you run.</span></label>
       </fieldset>
       {#if transport === 'git'}
-        <label class="field"><span>CORS proxy</span><input class="input mono" bind:value={proxy} /></label>
-        {#if gitProxyIsPlaceholder()}<p class="warn small">No proxy is configured for this build. Deploy the worker in <code>worker/</code> and enter its URL (it must also be allowed by the site's CSP via PUBLIC_CSP_CONNECT_EXTRA).</p>{/if}
+        <label class="field"><span>CORS proxy</span><input class="input mono" bind:value={proxy} placeholder="https://" /></label>
+        <p class="muted small">It sees your token and your journal, so use only one that is yours.</p>
+        {#if !gitProxy()}<p class="warn small">This site has none. Deploy the worker in <code>worker/</code> and enter its address. The site must allow it too (PUBLIC_CSP_CONNECT_EXTRA).</p>{/if}
         <div class="two">
           <label class="field"><span>Commit author</span><input class="input" bind:value={author} /></label>
           <label class="field"><span>Email</span><input class="input" bind:value={email} /></label>

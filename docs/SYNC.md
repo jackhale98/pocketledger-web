@@ -29,7 +29,7 @@ Dropbox or GitHub. Implements the frozen contract
 | `src/lib/auth` | `prepareSignIn` / `beginSignIn`, `completeSignIn`, `takeSignInResult`, PKCE helpers |
 | `src/lib/git` | `IsoGitWorkspace` (GitWorkspace), `GitHubRestProvider` (SyncProvider, no proxy), `parseRepo`, `diffLines`; browser wiring in `src/lib/git/browser.ts` (`openGitWorkspace`, `destroyGitWorkspace`) |
 | `src/lib/pwa/tabs.ts` | `TabCoordinator` (one editing tab per vault, "Edit here", per-vault sync lock) |
-| `src/lib/config.ts` | `dropboxAppKey()`, `gitProxy()`, `githubClientId()`, `authConfig()`, `DEFAULT_GIT_PROXY` |
+| `src/lib/config.ts` | `dropboxAppKey()`, `gitProxy()`, `githubClientId()`, `authConfig()` |
 | `worker/` | Optional Cloudflare Worker: git CORS proxy + GitHub OAuth code exchange (Apache-2.0) |
 
 ## Local storage

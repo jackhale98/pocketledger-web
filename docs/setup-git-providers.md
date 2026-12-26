@@ -61,13 +61,10 @@ commits (messages like `Update 2026.journal (PocketLedger)`).
 ## Git mode: the CORS proxy
 
 isomorphic-git sends git's smart-HTTP requests to
-`<proxy>/<host>/<owner>/<repo>.git/...`. The proxy URL comes from, in order:
-
-1. the vault's `GitRemote.proxy` (editable per vault in the app);
-2. the build-time default `PUBLIC_GIT_PROXY`;
-3. the placeholder `https://pocketledger-proxy.example.workers.dev` (does
-   not exist — git mode fails clearly until 1 or 2 is set;
-   `gitProxyIsPlaceholder()` lets the UI suggest REST mode instead).
+`<proxy>/<host>/<owner>/<repo>.git/...`. The app fills in the site's own proxy, set
+when it is built with `PUBLIC_GIT_PROXY`. Without one there is no default: *By hand*
+refuses to connect until you enter the address of your own, which the site's content
+security policy must allow too (`PUBLIC_CSP_CONNECT_EXTRA`).
 
 ```sh
 PUBLIC_GIT_PROXY=https://pocketledger-proxy.<you>.workers.dev npm run build
@@ -168,6 +165,6 @@ invited person never sees more than their invitation covers.
 | Variable | Used for | Default |
 | --- | --- | --- |
 | `PUBLIC_DROPBOX_APP_KEY` | Dropbox sign-in | unset → no Dropbox |
-| `PUBLIC_GIT_PROXY` | git-mode CORS proxy and GitHub OAuth worker | placeholder (see above) |
+| `PUBLIC_GIT_PROXY` | git-mode CORS proxy and GitHub OAuth worker | unset → no proxy, no sign-in |
 | `PUBLIC_GITHUB_CLIENT_ID` | "Sign in with GitHub" (needs `PUBLIC_GIT_PROXY` too) | unset → PAT only |
 | `PUBLIC_GITHUB_APP` | where people choose the app's repositories | unset → no link to that page |

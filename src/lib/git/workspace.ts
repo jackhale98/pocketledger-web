@@ -31,7 +31,7 @@ import { merge3 } from '$lib/sync/merge';
 import { namedByInclude } from '$lib/journal/close';
 import { assertVaultPath, syncable } from '$lib/sync/paths';
 import { collectFiles } from '$lib/vault';
-import { tokenAuth } from './providers';
+import { proxyProblem, tokenAuth } from './providers';
 
 export type GitProgress = { phase: string; loaded: number; total?: number };
 
@@ -108,6 +108,9 @@ export class IsoGitWorkspace implements GitWorkspace {
 
   #net() {
     const proxy = this.#o.remote.proxy?.trim();
+    // Also for journals connected long ago: the token goes nowhere it shouldn't.
+    const problem = proxy ? proxyProblem(proxy) : null;
+    if (problem) throw new Error(problem);
     return {
       ...this.#local(),
       http: this.#o.http,

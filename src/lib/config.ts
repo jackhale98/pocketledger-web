@@ -7,13 +7,6 @@
 
 type Env = Partial<Record<string, string | boolean | undefined>>;
 
-/**
- * Placeholder for the default CORS proxy (the Cloudflare Worker in worker/).
- * Replace it at build time with `PUBLIC_GIT_PROXY`; the placeholder host does
- * not exist, so git-over-proxy fails clearly until it is configured.
- */
-export const DEFAULT_GIT_PROXY = 'https://pocketledger-proxy.example.workers.dev';
-
 function env(): Env {
   try {
     return (import.meta as unknown as { env?: Env }).env ?? {};
@@ -32,14 +25,12 @@ export function dropboxAppKey(): string | undefined {
   return str('PUBLIC_DROPBOX_APP_KEY');
 }
 
-/** Default CORS proxy / OAuth worker base URL (no trailing slash). */
+/**
+ * This site's own CORS proxy / OAuth worker (no trailing slash), `''` when it has none. Never a made-up
+ * address: it is given tokens and journals, so whoever came to own that address would get them.
+ */
 export function gitProxy(): string {
-  return (str('PUBLIC_GIT_PROXY') ?? DEFAULT_GIT_PROXY).replace(/\/+$/, '');
-}
-
-/** True when `gitProxy()` is still the placeholder (the UI can suggest REST mode instead). */
-export function gitProxyIsPlaceholder(): boolean {
-  return gitProxy() === DEFAULT_GIT_PROXY;
+  return (str('PUBLIC_GIT_PROXY') ?? '').replace(/\/+$/, '');
 }
 
 /** GitHub App client id (optional; pasted tokens work without it). Sign-in also needs the worker. */
@@ -61,5 +52,5 @@ export interface AuthConfig {
 }
 
 export function authConfig(): AuthConfig {
-  return { dropboxAppKey: dropboxAppKey(), githubClientId: githubClientId(), worker: gitProxyIsPlaceholder() ? undefined : gitProxy() };
+  return { dropboxAppKey: dropboxAppKey(), githubClientId: githubClientId(), worker: gitProxy() || undefined };
 }

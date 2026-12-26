@@ -39,8 +39,8 @@ if (reactorOk) {
 if (!cliOk)
   console.warn(`[pocketledger] public/wasm/hledger.wasm ${existsSync(wasmSrc) ? 'does not match engine/wasm.lock' : 'is missing'}: run \`npm run fetch:engine\`.`);
 
-// Must match DEFAULT_GIT_PROXY in src/lib/config.ts (a placeholder until a worker is deployed).
-const gitProxy = process.env.PUBLIC_GIT_PROXY || 'https://pocketledger-proxy.example.workers.dev';
+// This site's own worker, if it has one. No default: the page may only talk to addresses somebody chose.
+const gitProxy = process.env.PUBLIC_GIT_PROXY ?? '';
 const extraConnect = (process.env.PUBLIC_CSP_CONNECT_EXTRA ?? '').split(/\s+/).filter(Boolean);
 const origin = (/** @type {string} */ u) => {
   try {

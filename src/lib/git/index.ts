@@ -6,6 +6,7 @@ export {
   GITHUB_TOKEN_URL,
   githubSecretKey,
   parseRepo,
+  proxyProblem,
   tokenAuth,
   type RepoLocation,
 } from './providers';

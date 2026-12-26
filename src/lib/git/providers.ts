@@ -29,6 +29,24 @@ export function tokenAuth(token: string, host = 'github.com'): { username: strin
 }
 
 /**
+ * Why a proxy must not be used, or null. It sees the token and the journal, so it has to be someone's
+ * own, over https. Earlier versions filled in an address under example.workers.dev that nobody owned.
+ */
+export function proxyProblem(proxy: string): string | null {
+  const own = 'Syncing by hand needs a proxy of your own. Enter its address, or choose Automatic, which needs none.';
+  if (!proxy.trim()) return own;
+  let url: URL;
+  try {
+    url = new URL(proxy.trim());
+  } catch {
+    return "The proxy's address must be a full one, starting with https://.";
+  }
+  if (/(^|\.)example\.workers\.dev\.?$/.test(url.hostname)) return own;
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  return url.protocol === 'https:' || (local && url.protocol === 'http:') ? null : "The proxy's address must start with https://.";
+}
+
+/**
  * Accept `owner/repo`, a web URL or a clone URL and return the HTTPS clone
  * URL. Only HTTPS remotes work in the browser (plain HTTP only for localhost).
  */

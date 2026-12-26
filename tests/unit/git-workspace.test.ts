@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'isomorphic-git/http/node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { authConfig, gitProxy } from '$lib/config';
 import { RemoteAuthError, type GitRemote } from '$lib/contracts/storage';
 import { diffLines } from '$lib/git/diff';
-import { parseRepo, tokenAuth } from '$lib/git/providers';
+import { parseRepo, proxyProblem, tokenAuth } from '$lib/git/providers';
 import { IsoGitWorkspace, UncommittedChangesError, type IsoGitWorkspaceOptions } from '$lib/git/workspace';
 import { startGitServer, type GitServer } from './helpers/git-server';
 
@@ -276,6 +277,31 @@ describe('IsoGitWorkspace through a CORS proxy with a PAT', () => {
 });
 
 describe('git providers', () => {
+  it('gives a token only to a proxy that is somebody’s own', async () => {
+    expect(proxyProblem('')).toMatch(/of your own/);
+    for (const made of ['https://pocketledger-proxy.example.workers.dev', 'https://Example.workers.dev/x', 'https://a.example.workers.dev.']) expect(proxyProblem(made), made).toMatch(/of your own/);
+    expect(proxyProblem('http://proxy.test')).toMatch(/https/);
+    expect(proxyProblem('proxy.test')).toMatch(/https/);
+    expect(proxyProblem('https://pocketledger-proxy.sam.workers.dev/')).toBeNull();
+    expect(proxyProblem('https://notexample.workers.dev')).toBeNull();
+    expect(proxyProblem('http://localhost:8787')).toBeNull();
+
+    // A journal connected when that address was still filled in.
+    let asked = 0;
+    const ws = new IsoGitWorkspace({
+      fs: { promises: fs.promises },
+      http: { request: async () => (asked++, Promise.reject(new Error('asked'))) },
+      dir: join(root, 'made-up-proxy'),
+      remote: { url: 'https://github.com/me/ledger.git', branch: 'main', proxy: 'https://pocketledger-proxy.example.workers.dev', author: { name: 'T', email: 't@example.com' } },
+      token: async () => (asked++, 'secret'),
+    });
+    await expect(ws.clone()).rejects.toThrow(/of your own/);
+    expect(asked).toBe(0);
+  });
+  it('has no proxy unless the site was built with one', () => {
+    expect(gitProxy()).toBe('');
+    expect(authConfig().worker).toBeUndefined();
+  });
   it('parses repository inputs into clone URLs', () => {
     expect(parseRepo('me/ledger')).toMatchObject({ url: 'https://github.com/me/ledger.git', slug: 'me/ledger' });
     expect(parseRepo('https://github.com/me/ledger')?.url).toBe('https://github.com/me/ledger.git');
