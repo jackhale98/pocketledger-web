@@ -3,6 +3,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { add, FakeGitHub, fits, go, noAxeViolations, openDemo, rows, sync } from './helpers';
 
+// WebKit sends a page's requests on through its service worker, past page.route and out to the real network.
+test.use({ serviceWorkers: 'block' });
+
 const JOURNAL = `2026-01-02 Green Market
     expenses:food        $12.00
     assets:checking
