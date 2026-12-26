@@ -1,7 +1,7 @@
 // Which repositories a signed-in person can keep a journal in: those the GitHub App
 // was given that they may read, their own or shared with them.
 
-import { RemoteAuthError, RemoteError } from '$lib/contracts/storage';
+import { RemoteAuthError, RemoteError, RemoteNotFound } from '$lib/contracts/storage';
 import { GITHUB_API } from './github-rest';
 
 export interface GitHubRepo {
@@ -31,17 +31,33 @@ interface RepoJson {
   permissions?: { push?: boolean };
 }
 
+async function ask(token: string, path: string, fetcher: typeof fetch, refused: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetcher(`${GITHUB_API}${path}`, {
+    cache: 'no-store',
+    headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401) throw new RemoteAuthError(refused);
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok && res.status !== 404) throw new RemoteError(res.status, typeof body.message === 'string' ? body.message : '', 'GitHub');
+  return { status: res.status, body };
+}
+
+/**
+ * Whether anyone on the internet can read a repository, as GitHub says now. Anything but a clear
+ * "private" counts as public, and no answer is an error: a journal must not end up there by accident.
+ */
+export async function isPublic(token: string, slug: string, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<boolean> {
+  const { status, body } = await ask(token, `/repos/${slug.split('/').map(encodeURIComponent).join('/')}`, fetcher, 'GitHub refused the access token. It may have expired.');
+  if (status === 404) throw new RemoteNotFound(slug);
+  return body.private !== true;
+}
+
 export async function listRepos(token: string, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<GitHubRepo[]> {
   async function all<T>(path: string, key: string): Promise<T[]> {
     const out: T[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const res = await fetcher(`${GITHUB_API}${path}?per_page=${PAGE}&page=${page}`, {
-        cache: 'no-store',
-        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', Authorization: `Bearer ${token}` },
-      });
-      if (res.status === 401) throw new RemoteAuthError('GitHub signed you out. Sign in again.');
-      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (!res.ok) throw new RemoteError(res.status, typeof body.message === 'string' ? body.message : '', 'GitHub');
+      const { status, body } = await ask(token, `${path}?per_page=${PAGE}&page=${page}`, fetcher, 'GitHub signed you out. Sign in again.');
+      if (status === 404) throw new RemoteError(404, typeof body.message === 'string' ? body.message : '', 'GitHub');
       const items = (body[key] ?? []) as T[];
       out.push(...items);
       if (items.length < PAGE) break;

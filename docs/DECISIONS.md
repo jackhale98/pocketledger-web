@@ -462,10 +462,12 @@ repositories. A half-built OAuth App sign-in asked for the same (`repo`).
 
 **Decision.** Sign-in uses a GitHub App with one permission, Contents. People choose on
 GitHub which repositories it may use; the app lists those they may read (their own and
-those shared with them) and marks a public one. The OAuth App path is gone. GitHub
-requires a client secret even with PKCE, so the code and the renewals go through the
-optional worker; journals don't. A build without the three settings offers pasted tokens
-only.
+those shared with them) and marks a public one. Choosing a public repository, signed in or
+with a pasted token, stops with a question before anything is fetched or kept; GitHub is
+asked at that moment, and no clear answer counts as public or as an error. The OAuth App
+path is gone. GitHub requires a client secret even with PKCE, so the code and the renewals
+go through the optional worker; journals don't. A build without the three settings offers
+pasted tokens only.
 
 **Consequences.** A refresh token works once: a renewal is done by one tab under a Web
 Lock, re-reads what is stored, and stores the answer before using it

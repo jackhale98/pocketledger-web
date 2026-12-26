@@ -88,6 +88,10 @@ export class FakeGitHub {
   accept: string | null = null;
   /** How often the list of repositories was asked for. */
   looks = 0;
+  /** Every path asked for. */
+  asked: string[] = [];
+  /** The repository is public, unless `repos` says otherwise. */
+  open = false;
   /** Repositories the GitHub App was given. */
   repos: { full_name: string; private?: boolean; push?: boolean }[] = [];
   constructor(files: Record<string, string>) {
@@ -105,12 +109,18 @@ export class FakeGitHub {
     const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
     const json = (status: number, body: unknown) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) });
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    this.asked.push(url.pathname);
     if (this.fail) return json(this.fail, { message: 'Bad credentials' });
     if (this.accept && req.headers()['authorization'] !== `Bearer ${this.accept}`) return json(401, { message: 'Bad credentials' });
     if (url.pathname === '/user/installations') this.looks++;
     if (url.pathname === '/user/installations') return json(200, { installations: this.repos.length ? [{ id: 7 }] : [] });
     if (url.pathname === '/user/installations/7/repositories')
       return json(200, { repositories: this.repos.map((r) => ({ full_name: r.full_name, name: r.full_name.split('/')[1], default_branch: 'main', private: r.private ?? true, permissions: { push: r.push ?? true } })) });
+    const at = /^\/repos\/([^/]+\/[^/]+)$/.exec(url.pathname)?.[1];
+    if (at) {
+      const given = this.repos.find((r) => r.full_name === at);
+      return json(200, { full_name: at, private: given ? (given.private ?? true) : !this.open });
+    }
     if (url.pathname.includes('/git/')) {
       if (this.gone) return json(404, { message: 'Not Found' });
       if (url.pathname.includes('/git/trees/')) return json(200, { tree: [...this.files].map(([path, t]) => ({ path, type: 'blob', sha: sha(t) })) });

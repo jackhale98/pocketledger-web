@@ -9,7 +9,8 @@
   import { DropboxProvider, DropboxSession } from '$lib/dropbox';
   // Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
   import { GitHubRestProvider } from '$lib/git/github-rest';
-  import { installUrl, listRepos, type GitHubRepo } from '$lib/git/github-repos';
+  import { installUrl, isPublic, listRepos, type GitHubRepo } from '$lib/git/github-repos';
+  import { parseRepo } from '$lib/git/providers';
   import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
   import { guessRootFile } from '$lib/vault';
   import { canSignIn, signIn } from '../lib/signin';
@@ -125,6 +126,8 @@
     if (kind === 'github') untrack(resume);
   });
   function resume() {
+    doubt = null;
+    accepted = '';
     const back = takeSignInResult({}, null);
     if (back?.provider === 'github') hold(back.tokens);
     else {
@@ -149,6 +152,29 @@
       busy = false;
     }
   }
+
+  // ---- a journal belongs in a private repository: ask before anything is fetched or kept
+  /** The chosen place is public, or nobody can say (only GitHub is asked). `place`: as chosen or typed. */
+  let doubt = $state.raw<{ place: string; slug: string; is: 'public' | 'unknown' } | null>(null);
+  /** The place the person wants all the same. */
+  let accepted = '';
+  async function doubtful(place: string, url: string, how: 'rest' | 'git', token: string): Promise<boolean> {
+    if (place === accepted) return false;
+    const at = parseRepo(url);
+    const slug = at ? `${at.owner}/${at.repo}` : place;
+    let is: 'public' | 'unknown' | null = null;
+    if (at?.host === 'github.com') is = (await isPublic(token, slug)) ? 'public' : null;
+    else if (how === 'git') is = 'unknown'; // without a proxy, other hosts are refused further on
+    if (is && doubt?.place === place) error = `GitHub still says that ${slug} is public.`;
+    doubt = is && { place, slug, is };
+    return !!is;
+  }
+  function useAnyway() {
+    accepted = doubt!.place;
+    void connectGitHub();
+  }
+  const focus = (el: HTMLElement) => el.focus();
+
   function startGitHub() {
     error = '';
     signIn('github').catch((e: Error) => (error = e.message));
@@ -161,6 +187,8 @@
     hold(null);
     byToken = !signInOffered;
     empty = false;
+    doubt = null;
+    accepted = '';
     error = '';
     router.go('settings');
   }
@@ -205,7 +233,9 @@
     const chosen = held ? picked : null;
     const place = chosen?.slug ?? repo.trim();
     const how = chosen ? 'rest' : transport;
+    const url = place.startsWith('http') ? place : `https://github.com/${place.replace(/\.git$/, '')}.git`;
     try {
+      if (await doubtful(place, url, how, chosen && held ? held.accessToken : tokenText.trim())) return;
       const rec: VaultRecord = {
         id: crypto.randomUUID(),
         name: (chosen ? chosen.name : name.trim()) || repo.split('/').pop()?.replace(/\.git$/, '') || 'GitHub',
@@ -215,7 +245,7 @@
         lastOpenedAt: Date.now(),
         remote: {
           kind: 'github',
-          url: place.startsWith('http') ? place : `https://github.com/${place.replace(/\.git$/, '')}.git`,
+          url,
           branch: chosen?.branch ?? (branch.trim() || 'main'),
           proxy: proxy.trim(),
           author: { name: author.trim(), email: email.trim() },
@@ -245,6 +275,7 @@
       hold(null);
     } catch (e) {
       if (made) await discard(made);
+      else if (chosen && e instanceof RemoteAuthError) hold(null); // the sign-in ran out while choosing
       error = (e as Error).message;
     } finally {
       busy = false;
@@ -257,7 +288,17 @@
   {#if empty && !busy && (kind === 'github' || retryDropbox)}
     <p><button class="btn small" type="button" onclick={() => (kind === 'github' ? void connectGitHub(true) : retryDropbox?.())}>Start a new journal there</button></p>
   {/if}
-  {#if kind === 'dropbox'}
+  {#if kind === 'github' && doubt}
+    {#if doubt.is === 'public'}
+      <h3 tabindex="-1" use:focus>{doubt.slug} is public</h3>
+      <p>Anyone on the internet can read what is kept there, older versions included: your accounts, amounts, names and notes.</p>
+      <p>If it is yours, <a href="https://github.com/{doubt.slug}/settings" target="_blank" rel="noreferrer">make it private on GitHub</a>, then check again.</p>
+    {:else}
+      <h3 tabindex="-1" use:focus>Is {doubt.slug} private?</h3>
+      <p>PocketLedger can only check this on GitHub. In a public repository, anyone on the internet can read your accounts, amounts, names and notes.</p>
+    {/if}
+    <p><button class="btn small danger" type="button" onclick={useAnyway} disabled={busy}>{doubt.is === 'public' ? 'Use it although it is public' : 'It is private, connect'}</button></p>
+  {:else if kind === 'dropbox'}
     <form class="form" onsubmit={(e) => { e.preventDefault(); void startDropbox(); }}>
       <label class="field"><span>Name</span><input class="input" bind:value={name} placeholder="Finances" /></label>
       <label class="field"><span>Folder in Dropbox</span><input class="input mono" bind:value={folder} placeholder="/hledger" /></label>
@@ -316,8 +357,11 @@
     </form>
   {/if}
   {#snippet footer()}
-    <button class="btn" type="button" onclick={leave}>Cancel</button>
-    {#if kind === 'dropbox'}
+    {#if !(kind === 'github' && doubt)}<button class="btn" type="button" onclick={leave}>Cancel</button>{/if}
+    {#if kind === 'github' && doubt}
+      <button class={doubt.is === 'public' ? 'btn' : 'btn primary'} type="button" onclick={() => ((doubt = null), (error = ''))} disabled={busy}>Choose another</button>
+      {#if doubt.is === 'public'}<button class="btn primary" type="button" onclick={() => connectGitHub()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>{/if}
+    {:else if kind === 'dropbox'}
       <button class="btn primary" type="button" onclick={startDropbox} disabled={busy}>{busy ? 'Downloading…' : 'Sign in with Dropbox'}</button>
     {:else if !byToken}
       {#if !held}<button class="btn primary" type="button" onclick={startGitHub}>Sign in with GitHub</button>{/if}
@@ -329,6 +373,7 @@
 
 <style>
   .form { display: grid; gap: 12px; }
+  h3 { font-size: var(--fs-l); overflow-wrap: anywhere; outline: none; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 10px; }
   fieldset { border: 0; padding: 0; margin: 0; }
   .radio { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fs-s); padding: 6px 0; }

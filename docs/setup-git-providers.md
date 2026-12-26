@@ -30,6 +30,10 @@ Create a **fine-grained** token at
 A classic token with the `repo` scope also works but grants access to all
 your repositories — prefer fine-grained.
 
+**Private, please.** Before connecting, PocketLedger asks GitHub whether the repository is
+public. If it is, it says so and fetches nothing until you have made it private or said
+to use it all the same. On other hosts it can't check, and asks you.
+
 **Sharing a journal.** Invite the other person to the repository (Settings →
 Collaborators). With "Sign in with GitHub" they accept the invitation, sign in and
 choose the repository. With tokens, each of you connects with your own. GitHub does not

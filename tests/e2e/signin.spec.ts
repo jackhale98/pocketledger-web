@@ -99,6 +99,24 @@ test('sign in, choose repositories on GitHub, and open the one a partner shared'
   await expect(page.getByText('alex/household')).toBeVisible();
 });
 
+test('choosing a public repository stops to ask, and it can still be used', async ({ page }) => {
+  const { gh } = await signedIn(page);
+  const d = dialog(page);
+  await d.getByRole('button', { name: /website/ }).click();
+  await expect(d.getByRole('heading', { name: 'sam/website is public' })).toBeFocused();
+  await fits(page, 'the public repository warning');
+  await noAxeViolations(page, 'dialog[open]');
+  expect(gh.asked.filter((p) => p.startsWith('/repos/'))).toEqual(['/repos/sam/website']);
+  await d.getByRole('button', { name: 'Choose another' }).click();
+  await expect(d.getByRole('listitem')).toHaveCount(4);
+  // The list may be older than the truth: GitHub is asked about the chosen one.
+  gh.repos.find((r) => r.full_name === 'alex/household')!.private = false;
+  await d.getByRole('button', { name: /household/ }).click();
+  await expect(d.getByRole('heading', { name: 'alex/household is public' })).toBeVisible();
+  await d.getByRole('button', { name: 'Use it although it is public' }).click();
+  await expect(page.getByText('Connected “household”')).toBeVisible();
+});
+
 test('a token that ran out is renewed without a word', async ({ page }) => {
   const { gh, github } = await connected(page);
   github.expire();

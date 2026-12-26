@@ -1,7 +1,7 @@
 // Signing in with a GitHub App: tokens that expire, refresh tokens that work once.
 import { describe, expect, it } from 'vitest';
 import { RemoteAuthError } from '$lib/contracts/storage';
-import { listRepos, installUrl } from '$lib/git/github-repos';
+import { isPublic, listRepos, installUrl } from '$lib/git/github-repos';
 import { GitHubRestProvider } from '$lib/git/github-rest';
 import { githubSignInKey, GitHubSession, type GitHubSessionOptions } from '$lib/git/github-session';
 import { githubSecretKey } from '$lib/git/providers';
@@ -156,6 +156,18 @@ describe('listRepos', () => {
   it('says so when the sign-in has run out, or GitHub has another problem', async () => {
     await expect(listRepos('t', (async () => json({}, 401)) as unknown as typeof fetch)).rejects.toBeInstanceOf(RemoteAuthError);
     await expect(listRepos('t', (async () => json({ message: 'down' }, 503)) as unknown as typeof fetch)).rejects.toThrow('down');
+  });
+
+  it('asks whether a repository is public, and takes nothing for granted', async () => {
+    const urls: string[] = [];
+    const says = (body: object, status = 200) => (async (url: string) => (urls.push(url), json(body, status))) as unknown as typeof fetch;
+    expect(await isPublic('t', 'me/led ger', says({ private: true }))).toBe(false);
+    expect(urls).toEqual(['https://api.github.com/repos/me/led%20ger']);
+    expect(await isPublic('t', 'me/site', says({ private: false }))).toBe(true);
+    expect(await isPublic('t', 'me/site', says({}))).toBe(true);
+    await expect(isPublic('t', 'me/none', says({ message: 'Not Found' }, 404))).rejects.toThrow('me/none not found');
+    await expect(isPublic('t', 'me/x', says({ message: 'down' }, 503))).rejects.toThrow('down');
+    await expect(isPublic('t', 'me/x', says({}, 401))).rejects.toBeInstanceOf(RemoteAuthError);
   });
 
   it('knows where repositories are chosen', () => {

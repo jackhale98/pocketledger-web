@@ -129,6 +129,42 @@ test('a file deleted on the other device can be brought back', async ({ page }) 
   await expect.poll(() => gh.files.get('b.journal') ?? '', { timeout: 20_000 }).toContain('Coffee');
 });
 
+test('a public repository is asked about before anything is fetched', async ({ page }) => {
+  const gh = new FakeGitHub({ 'main.journal': MAIN });
+  gh.open = true;
+  await connect(page, gh);
+  const d = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await expect(d.getByRole('heading', { name: 'someone/finances is public' })).toBeFocused();
+  expect(gh.asked).toEqual(['/repos/someone/finances']);
+
+  // Another one: what was typed is still there.
+  await d.getByRole('button', { name: 'Choose another' }).click();
+  await expect(d.getByLabel('Repository')).toHaveValue('someone/finances');
+  await d.getByRole('button', { name: 'Connect' }).click();
+  await d.getByRole('button', { name: 'Check again' }).click();
+  await expect(d.getByRole('alert')).toHaveText('GitHub still says that someone/finances is public.');
+  expect(new Set(gh.asked)).toEqual(new Set(['/repos/someone/finances']));
+
+  // Made private on GitHub meanwhile.
+  gh.open = false;
+  await d.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.getByText(/Connected “/)).toBeVisible();
+});
+
+test('a repository on another host: PocketLedger says it cannot tell', async ({ page }) => {
+  await openDemo(page);
+  await go(page, 'settings?connect=github');
+  const d = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await d.getByRole('button', { name: 'Use an access token instead' }).click();
+  await d.getByLabel('Repository').fill('https://gitlab.com/someone/finances.git');
+  await d.getByLabel('Personal access token').fill('not-a-real-token');
+  await d.getByRole('radio', { name: /By hand/ }).check();
+  await d.getByRole('button', { name: 'Connect' }).click();
+  await expect(d.getByRole('heading', { name: 'Is someone/finances private?' })).toBeVisible();
+  await d.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('region', { name: 'Journals' }).getByRole('button', { name: /^Remove/ })).toHaveCount(0);
+});
+
 test('a mistyped token leaves no broken journal behind', async ({ page }) => {
   const gh = new FakeGitHub({});
   gh.fail = 401;
@@ -162,7 +198,14 @@ test('a folder on disk: edits made in another editor are kept, also after a brow
   const read = () =>
     page.evaluate(async () => {
       const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('books');
-      return (await (await d.getFileHandle('main.journal')).getFile()).text();
+      for (let n = 1; ; n++) {
+        try {
+          return await (await (await d.getFileHandle('main.journal')).getFile()).text();
+        } catch (e) {
+          // The app saved it between opening and reading: read what it saved.
+          if ((e as DOMException).name !== 'NotReadableError' || n === 5) throw e;
+        }
+      }
     });
   await openDemo(page);
   await write(J);
