@@ -11,8 +11,11 @@ export class EngineCallError extends Error {
 
 export interface EngineClientOptions {
   wasmUrl: string;
+  size?: number;
   sha256?: string;
-  reactor?: { wasmUrl: string; jsffiUrl: string; sha256: string };
+  reactor?: { wasmUrl: string; size?: number; jsffiUrl: string; sha256: string };
+  /** How much of the engine is here, while it is being downloaded. */
+  onProgress?: (percent: number) => void;
   onTiming?: (args: string[], ms: number, code: number) => void;
   /** Factory for tests; defaults to the bundled module worker. */
   createWorker?: () => Worker;
@@ -38,6 +41,7 @@ export function createEngineClient(opts: EngineClientOptions): EngineClient {
     const m = ev.data;
     if (m.type === 'ready') readyResolve({ ms: m.ms, mode: m.mode });
     else if (m.type === 'init-error') readyReject(new Error(m.message));
+    else if (m.type === 'progress') opts.onProgress?.(m.percent);
     else if (m.type === 'timing') opts.onTiming?.(m.args, m.ms, m.code);
     else if (m.type === 'result') {
       const p = pending.get(m.id);
@@ -47,12 +51,20 @@ export function createEngineClient(opts: EngineClientOptions): EngineClient {
       else p.reject(new EngineCallError(m.errors));
     }
   };
-  worker.onerror = (e) => readyReject(new Error(e.message || 'Engine worker failed'));
-  const init: Request = { type: 'init', wasmUrl: opts.wasmUrl, ...(opts.sha256 ? { sha256: opts.sha256 } : {}), ...(opts.reactor ? { reactor: opts.reactor } : {}) };
+  // The worker itself is gone: nothing it was asked, or will be, gets an answer.
+  let dead: EngineCallError | null = null;
+  worker.onerror = (e) => {
+    dead = new EngineCallError([{ kind: 'internal', message: e.message || 'hledger could not be loaded. Check your connection and try again.' }]);
+    readyReject(dead);
+    for (const p of pending.values()) p.reject(dead);
+    pending.clear();
+  };
+  const init: Request = { type: 'init', wasmUrl: opts.wasmUrl, ...(opts.size ? { size: opts.size } : {}), ...(opts.sha256 ? { sha256: opts.sha256 } : {}), ...(opts.reactor ? { reactor: opts.reactor } : {}) };
   worker.postMessage(init);
 
   const call = (method: EngineMethod, args: unknown[]) =>
     new Promise((resolve, reject) => {
+      if (dead) return reject(dead);
       const id = nextId++;
       pending.set(id, { resolve, reject });
       const req: Request = { type: 'call', id, method, args };

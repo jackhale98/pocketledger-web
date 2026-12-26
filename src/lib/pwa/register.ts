@@ -25,8 +25,11 @@ export function startPwa() {
     .catch(() => {
       /* offline support unavailable (e.g. private mode) */
     });
+  // On a first visit it takes over a page that is already the newest: reloading would only start hledger again.
+  let had = !!navigator.serviceWorker.controller;
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return void (had = true);
     if (reloading) return;
     reloading = true;
     location.reload();

@@ -1,5 +1,7 @@
 ---
 import '../styles/global.css';
+// Inline scripts: the build adds the hash of each file in src/inline to the security policy (astro.config.mjs).
+import look from '../inline/look.js?raw';
 interface Props {
   title: string;
   description?: string;
@@ -23,13 +25,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, '');
     <link rel="apple-touch-icon" href={`${base}/icons/apple-touch-icon.png`} />
     <link rel="manifest" href={`${base}/manifest.webmanifest`} />
     <title>{title}</title>
-    <script is:inline>
-      try {
-        const t = localStorage.getItem('pl:theme');
-        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-        if (JSON.parse(localStorage.getItem('pl:settings') || '{}').hideAmounts) document.documentElement.setAttribute('data-private', '');
-      } catch {}
-    </script>
+    <script is:inline set:html={look}></script>
   </head>
   <body>
     <slot />

@@ -1,6 +1,6 @@
 // @ts-check
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
@@ -38,6 +38,10 @@ if (reactorOk) {
 }
 if (!cliOk)
   console.warn(`[pocketledger] public/wasm/hledger.wasm ${existsSync(wasmSrc) ? 'does not match engine/wasm.lock' : 'is missing'}: run \`npm run fetch:engine\`.`);
+
+// Astro allows only the scripts it bundles: ours that run before the first paint are allowed by their hash.
+const inlineDir = new URL('./src/inline/', import.meta.url);
+const inlineHashes = readdirSync(inlineDir).map((f) => /** @type {`sha256-${string}`} */ (`sha256-${createHash('sha256').update(readFileSync(new URL(f, inlineDir))).digest('base64')}`));
 
 // This site's own worker, if it has one. No default: the page may only talk to addresses somebody chose.
 const gitProxy = process.env.PUBLIC_GIT_PROXY ?? '';
@@ -118,7 +122,7 @@ export default defineConfig({
         "form-action 'self'",
         "manifest-src 'self'",
       ],
-      scriptDirective: { resources: ["'self'", "'wasm-unsafe-eval'"] },
+      scriptDirective: { resources: ["'self'", "'wasm-unsafe-eval'"], hashes: inlineHashes },
       styleDirective: { resources: ["'self'", { resource: "'unsafe-inline'", kind: 'attribute' }] },
     },
   },
@@ -129,10 +133,11 @@ export default defineConfig({
     define: {
       __ENGINE__: JSON.stringify({
         file: `wasm/${engineFile}`,
+        size: cliOk ? statSync(wasmSrc).size : 0,
         sha256: engineSha,
         hledger: lockValue('hledger_version'),
         flavor: reactorOk ? 'hledger-reactor' : lockValue('flavor'),
-        reactor: reactorOk ? { file: `wasm/${reactorFile}`, jsffi: `wasm/${jsffiFile}`, sha256: reactorSha } : null,
+        reactor: reactorOk ? { file: `wasm/${reactorFile}`, size: statSync(reactorSrc).size, jsffi: `wasm/${jsffiFile}`, sha256: reactorSha } : null,
       }),
       __APP_VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version),
     },

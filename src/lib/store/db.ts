@@ -8,7 +8,7 @@
 //   secrets   out-of-line string keys         string (tokens) — never exported or synced
 
 import type { StoredFile, VaultRecord, VaultStore } from '$lib/contracts/storage';
-import { openDatabase, transact } from './idb';
+import { ConnectionLost, openDatabase, transact } from './idb';
 
 export const DB_NAME = 'pocketledger';
 export const DB_VERSION = 1;
@@ -67,14 +67,27 @@ export class IdbVaultStore implements VaultStore {
     this.#db = null;
   }
 
+  /** One transaction, on a new connection if the browser has dropped the one we had. */
+  async #transact<T>(stores: string | string[], mode: IDBTransactionMode, body: (tx: IDBTransaction) => T): Promise<T> {
+    const mine = this.#open();
+    const db = await mine;
+    try {
+      return await transact(db, stores, mode, body);
+    } catch (e) {
+      if (!(e instanceof ConnectionLost)) throw e;
+      if (this.#db === mine) this.#db = null;
+      db.close();
+      return transact(await this.#open(), stores, mode, body);
+    }
+  }
+
   /** One request in its own transaction; resolves with its result once committed. */
   async #one<T>(
     store: string,
     mode: IDBTransactionMode,
     fn: (os: IDBObjectStore) => IDBRequest,
   ): Promise<T> {
-    const db = await this.#open();
-    const req = await transact(db, store, mode, (tx) => fn(tx.objectStore(store)));
+    const req = await this.#transact(store, mode, (tx) => fn(tx.objectStore(store)));
     return req.result as T;
   }
 
@@ -95,9 +108,8 @@ export class IdbVaultStore implements VaultStore {
 
   /** Deletes the vault record, all of its files and every `vaultSecretKey(id, …)` secret. */
   async deleteVault(id: string): Promise<void> {
-    const db = await this.#open();
     const prefix = vaultSecretKey(id, '');
-    await transact(db, [VAULTS, FILES, SECRETS, SETTINGS], 'readwrite', (tx) => {
+    await this.#transact([VAULTS, FILES, SECRETS, SETTINGS], 'readwrite', (tx) => {
       tx.objectStore(VAULTS).delete(id);
       for (const k of VAULT_SETTINGS) tx.objectStore(SETTINGS).delete(`${k}:${id}`);
       const files = tx.objectStore(FILES);
@@ -135,8 +147,7 @@ export class IdbVaultStore implements VaultStore {
   /** Writes all files in one transaction (all or nothing). */
   async putFiles(files: StoredFile[]): Promise<void> {
     if (files.length === 0) return;
-    const db = await this.#open();
-    await transact(db, FILES, 'readwrite', (tx) => {
+    await this.#transact(FILES, 'readwrite', (tx) => {
       const store = tx.objectStore(FILES);
       for (const f of files) store.put(plain(f));
     });
@@ -158,10 +169,9 @@ export class IdbVaultStore implements VaultStore {
     path: string,
     fn: (current: StoredFile | undefined) => FileUpdate,
   ): Promise<StoredFile | undefined> {
-    const db = await this.#open();
     const holder: { value: StoredFile | undefined; error?: unknown } = { value: undefined };
     try {
-      await transact(db, FILES, 'readwrite', (tx) => {
+      await this.#transact(FILES, 'readwrite', (tx) => {
         const store = tx.objectStore(FILES);
         const get = store.get([vaultId, path]) as IDBRequest<StoredFile | undefined>;
         get.onsuccess = () => {
@@ -198,10 +208,9 @@ export class IdbVaultStore implements VaultStore {
     vaultId: string,
     fn: (current: Map<string, StoredFile>) => Map<string, StoredFile | null> | null,
   ): Promise<boolean> {
-    const db = await this.#open();
     const holder: { wrote: boolean; error?: unknown } = { wrote: false };
     try {
-      await transact(db, FILES, 'readwrite', (tx) => {
+      await this.#transact(FILES, 'readwrite', (tx) => {
         const store = tx.objectStore(FILES);
         const all = store.index('vaultId').getAll(vaultId) as IDBRequest<StoredFile[]>;
         all.onsuccess = () => {

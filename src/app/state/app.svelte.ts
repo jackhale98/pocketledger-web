@@ -16,7 +16,7 @@ import { filesRead } from '$lib/journal/close';
 import { demoFiles } from '$lib/vault/demo';
 import { windowStart, WINDOW_TXNS } from '$lib/vault/window';
 import { writer } from '$lib/journal/writer';
-import { vaultStore } from '$lib/store';
+import { StorageSilent, vaultStore } from '$lib/store';
 import { localTexts, rebase, saveIfUnchanged, type RebaseConflict } from '$lib/sync';
 import { bookChoices, bookFilter, closingFilter, readBooks, scoped, tagValues, type Book } from '../lib/books';
 import { shortNames } from '../lib/names';
@@ -71,6 +71,10 @@ export class AppState {
   engine = $state.raw<EngineClient | null>(null);
   engineStatus = $state<'starting' | 'ready' | 'error'>('starting');
   engineError = $state('');
+  /** How much of hledger is here (%), while it is being downloaded. */
+  engineDownload = $state<number | null>(null);
+  /** Why the journal that was open last can't be opened. */
+  startError = $state('');
   engineMs = $state(0);
   engineMode = $state<'cli' | 'reactor'>('cli');
   timings = $state.raw<{ args: string; ms: number }[]>([]);
@@ -154,10 +158,12 @@ export class AppState {
     const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
     this.engine = createEngineClient({
       wasmUrl: `${base}${__ENGINE__.file}`,
+      size: __ENGINE__.size,
       sha256: __ENGINE__.sha256,
       ...(__ENGINE__.reactor
-        ? { reactor: { wasmUrl: `${base}${__ENGINE__.reactor.file}`, jsffiUrl: `${base}${__ENGINE__.reactor.jsffi}`, sha256: __ENGINE__.reactor.sha256 } }
+        ? { reactor: { wasmUrl: `${base}${__ENGINE__.reactor.file}`, size: __ENGINE__.reactor.size, jsffiUrl: `${base}${__ENGINE__.reactor.jsffi}`, sha256: __ENGINE__.reactor.sha256 } }
         : {}),
+      onProgress: (percent) => (this.engineDownload = percent),
       onTiming: (args, ms) => {
         this.timings = [{ args: args.filter((a, i) => !(i < 2 && (a === '-f' || args[i - 1] === '-f')) && a !== '--no-conf').join(' '), ms }, ...this.timings].slice(0, 40);
       },
@@ -173,22 +179,27 @@ export class AppState {
         this.engineError = e.message;
       },
     );
-    try {
-      const store = vaultStore();
-      this.store = store;
-      this.vaults = await store.listVaults();
-    } catch {
-      this.store = null; // IndexedDB unavailable (private mode): demo only
-    }
     let last: string | null = null;
     try {
       last = localStorage.getItem(LAST_VAULT);
     } catch {
       /* ignore */
     }
+    try {
+      this.store = vaultStore();
+      this.vaults = await this.store.listVaults();
+    } catch (e) {
+      // Someone with a journal is told, not shown the demo as if theirs were gone.
+      if (last && last !== DEMO_ID) return void (this.startError = (e as Error).message);
+      if (!(e instanceof StorageSilent)) this.store = null; // no storage (private mode): demo only
+    }
     const target = this.vaults.find((v) => v.id === last) ?? this.vaults[0];
-    if (target) await this.openVault(target.id);
-    else await this.openDemo();
+    if (!target) return this.openDemo();
+    try {
+      await this.openVault(target.id);
+    } catch (e) {
+      this.startError = (e as Error).message;
+    }
   }
 
   getStore(): VaultStore | null {
@@ -222,7 +233,7 @@ export class AppState {
     const files: Record<string, string> = {};
     for (const f of stored) if (!f.deleted) files[f.path] = f.text;
     rec.lastOpenedAt = Date.now();
-    await this.store.putVault(rec);
+    await this.store.putVault(rec).catch(() => {}); // only the order of the list: a full device must not keep it shut
     await this.setVault(rec, files);
   }
 

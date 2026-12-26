@@ -68,6 +68,14 @@
     ui.searchOpen = true;
     setTimeout(() => document.getElementById('txn-search')?.focus(), 30);
   }
+  // What the cover over a starting app says (src/pages/app.astro).
+  $effect(() => {
+    const step = app.engineStatus === 'ready' ? 'Opening your journal…' : app.engineDownload === null ? 'Starting hledger…' : app.engineDownload < 100 ? `Downloading hledger: ${app.engineDownload}%` : 'Starting hledger…';
+    const at = document.getElementById('pl-step');
+    if (at) at.textContent = step;
+    const once = document.getElementById('pl-once');
+    if (once) once.hidden = app.engineDownload === null;
+  });
   // A new page starts at its top, with its name announced.
   let first = true;
   $effect(() => {
@@ -78,7 +86,7 @@
   });
 
   onMount(() => {
-    void app.start().then(() => document.getElementById('pl-loader')?.remove());
+    void app.start().finally(() => document.getElementById('pl-loader')?.remove());
     startPwa();
     startSync();
     startBank();
@@ -195,6 +203,11 @@
     <main id="main" tabindex="-1">
       {#if app.engineStatus === 'error'}
         <ErrorPanel title="The hledger engine could not start" errors={[{ kind: 'internal', message: app.engineError }]} />
+        <p><button class="btn" type="button" onclick={() => location.reload()}>Try again</button></p>
+      {:else if app.startError}
+        <ErrorPanel title="Your journal could not be opened" errors={[{ kind: 'internal', message: app.startError }]} />
+        <p>This browser did not hand it over. PocketLedger has not changed or deleted anything.</p>
+        <p><button class="btn" type="button" onclick={() => location.reload()}>Try again</button></p>
       {:else if app.loadErrors.length && !app.revision && !['files', 'settings', 'more'].includes(view)}
         <MissingFiles errors={app.loadErrors} />
         <ErrorPanel title="hledger could not read this journal" errors={app.loadErrors} />

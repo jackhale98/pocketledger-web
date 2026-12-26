@@ -1,19 +1,28 @@
 ---
 import Base from '../layouts/Base.astro';
 import App from '../app/App.svelte';
+import waiting from '../inline/waiting.js?raw';
 ---
 
 <Base title="PocketLedger" description="Your hledger journals: real hledger, running privately in your browser.">
-  <div id="pl-loader" class="pl-loader" aria-hidden="true">
-    <svg viewBox="0 0 32 32" width="48" height="48"><rect width="32" height="32" rx="3" fill="var(--accent)"></rect><path d="M8 9h16M8 15h16" stroke="var(--accent-text)" stroke-width="2.4"></path><path d="M8 21.5h16M8 25h16" stroke="var(--hi)" stroke-width="1.8"></path></svg>
-    <p>Loading PocketLedger…</p>
+  <div id="pl-loader" class="pl-loader">
+    <svg viewBox="0 0 32 32" width="48" height="48" aria-hidden="true"><rect width="32" height="32" rx="3" fill="var(--accent)"></rect><path d="M8 9h16M8 15h16" stroke="var(--accent-text)" stroke-width="2.4"></path><path d="M8 21.5h16M8 25h16" stroke="var(--hi)" stroke-width="1.8"></path></svg>
+    <p id="pl-step">Loading PocketLedger…</p>
+    <p id="pl-once" hidden>Only the first time. After that it opens without a connection.</p>
+    <div id="pl-slow" role="alert" hidden>
+      <p>This is taking longer than it should.</p>
+      <button id="pl-reload" class="btn" type="button">Reload</button>
+    </div>
   </div>
+  <script is:inline set:html={waiting}></script>
   <App client:only="svelte" />
   <noscript><p style="padding:24px">PocketLedger runs hledger inside your browser and needs JavaScript.</p></noscript>
 </Base>
 
 <style is:global>
-  .pl-loader { position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--bg); color: var(--text-3); font-size: 0.9rem; }
+  .pl-loader { position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--bg); color: var(--text-2); font-size: 0.9rem; }
+  .pl-loader p { margin: 0; text-align: center; padding: 0 24px; }
+  #pl-slow:not([hidden]) { display: grid; justify-items: center; gap: 12px; margin-top: 8px; color: var(--text); }
   .pl-loader svg { animation: pl-breathe 1.4s ease-in-out infinite alternate; }
   @keyframes pl-breathe { to { opacity: 0.55; } }
 </style>

@@ -2,6 +2,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoredFile, VaultRecord } from '$lib/contracts/storage';
 import { DB_NAME, IdbVaultStore, requestPersistence, vaultSecretKey } from '$lib/store/db';
+import { StorageSilent } from '$lib/store/idb';
 import { MemoryVaultStore } from '$lib/store/memory';
 
 const vault = (id: string, lastOpenedAt = 1): VaultRecord => ({
@@ -148,6 +149,44 @@ describe('IdbVaultStore', () => {
       expect(() => new IdbVaultStore()).toThrow(/IndexedDB/);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('a browser that drops its storage', () => {
+  /** iPhones close the connection of an app that was in the background. */
+  it('connects again and carries on', async () => {
+    const factory = new IDBFactory();
+    const open = vi.spyOn(factory, 'open');
+    const store = new IdbVaultStore({ indexedDB: factory });
+    await store.putVault(vault('a'));
+    const drop = () => ((open.mock.results.at(-1)!.value as IDBOpenDBRequest).result.close(), open.mock.calls.length);
+    const before = drop();
+    expect((await store.listVaults()).map((v) => v.id)).toEqual(['a']);
+    drop();
+    await store.putFiles([file('a', 'main.journal')]);
+    drop();
+    await store.updateFile('a', 'main.journal', (f) => ({ ...f!, text: 'y\n' }));
+    expect((await store.getFile('a', 'main.journal'))?.text).toBe('y\n');
+    expect(open.mock.calls.length).toBe(before + 3);
+    await store.close();
+  });
+
+  it('says so when it never answers, and asks anew the next time', async () => {
+    vi.useFakeTimers();
+    try {
+      const real = new IDBFactory();
+      let silent = true;
+      const store = new IdbVaultStore({ indexedDB: { open: (...a: [string, number]) => (silent ? {} : real.open(...a)) } as unknown as IDBFactory });
+      const asked = expect(store.listVaults()).rejects.toBeInstanceOf(StorageSilent);
+      await vi.advanceTimersByTimeAsync(8000);
+      await asked;
+      silent = false;
+      vi.useRealTimers();
+      expect(await store.listVaults()).toEqual([]);
+      await store.close();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

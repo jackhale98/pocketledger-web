@@ -23,10 +23,11 @@ self.addEventListener('install', (event) => {
     (async () => {
       const cache = await caches.open(SHELL);
       await cache.addAll(FILES.map(url));
-      // Fetch the engine during install too, so the first offline open works.
+      // Fetch a new engine during install too, so the next offline open works. On the very first
+      // visit the page is downloading it at this moment and keeps it here itself.
       const engine = await caches.open(ENGINE_CACHE);
       for (const f of ENGINE)
-        if (!(await engine.match(url(f)))) {
+        if ((self.registration.active || !f.endsWith('.wasm')) && !(await engine.match(url(f)))) {
           try {
             await engine.add(url(f));
           } catch {

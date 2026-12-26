@@ -8,4 +8,5 @@ export {
   type FileUpdate,
   type IdbStoreOptions,
 } from './db';
+export { StorageSilent } from './idb';
 export { MemoryVaultStore } from './memory';

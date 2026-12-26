@@ -284,7 +284,7 @@
   <p class="muted sm">{persisted ? 'The browser has agreed not to clear them automatically.' : 'The browser may clear them when space runs low.'} {usage}</p>
   {#if !persisted}<button class="btn small" type="button" onclick={async () => (persisted = await persistStorage())}>Ask the browser to keep them</button>{/if}
   {#if isIOS() && !isStandalone()}
-    <p class="sm"><mark>On iPhone and iPad</mark>, add PocketLedger to your Home Screen (Share, then Add to Home Screen). Safari may delete data for sites that aren't installed, so connect Dropbox or GitHub too.</p>
+    <p class="sm"><mark>On iPhone and iPad</mark>, add PocketLedger to your Home Screen (Share, then Add to Home Screen). Safari may delete data for sites that aren't installed, so connect Dropbox or GitHub too. The app on the Home Screen has its own storage: open or connect your journal there once more.</p>
   {/if}
 </section>
 
