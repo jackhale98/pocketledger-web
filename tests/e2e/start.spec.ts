@@ -66,10 +66,16 @@ test.describe('without the offline copy', () => {
     test.skip(browserName === 'webkit', 'requests made by a worker can only be held back in Chromium');
     await page.clock.install();
     let hold = true;
-    await page.context().route(/\.wasm$/, (r) => (hold ? undefined : r.continue()));
+    let asked = 0;
+    await page.context().route(/\.wasm$/, (r) => {
+      asked++;
+      return hold ? undefined : r.continue();
+    });
     await page.goto('app/');
     await expect(cover(page)).toContainText('Starting hledger…');
     await expect(page.getByRole('button', { name: 'Reload' })).toBeHidden();
+    // Asked for by a worker, a moment after that text: it must be the held one.
+    await expect.poll(() => asked).toBe(1);
     await page.clock.fastForward(13_000);
     await expect(page.getByText('This is taking longer than it should.')).toBeVisible();
     hold = false;
