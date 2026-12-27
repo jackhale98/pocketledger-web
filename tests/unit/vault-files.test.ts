@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectFiles, guessRootFile } from '$lib/vault';
+import { belongsTo, collectFiles, guessRootFile, maybeJournals, readEndings } from '$lib/vault';
 import { filesRead } from '$lib/journal/close';
 import { Device, FakeProvider } from './helpers/sync-fakes';
 
@@ -39,7 +39,61 @@ describe('files a journal reads', () => {
   });
 });
 
+describe('files with other endings', () => {
+  it('the main file counts whatever it is called, and so do the endings someone adds', () => {
+    const plain = belongsTo({ rootFile: 'finances.txt' });
+    expect(['finances.txt', 'a.journal', 'bank.rules'].every(plain)).toBe(true);
+    expect(['2025.txt', 'a/finances.txt', 'README.md'].some(plain)).toBe(false);
+    const txt = belongsTo({ rootFile: 'ledger', endings: ['.txt', '.dat'] });
+    expect(['ledger', '2025.txt', 'a/OLD.TXT', 'x.dat'].every(txt)).toBe(true);
+    expect(['a/ledger', '.git/x.txt', 'a/.cache/x.txt', '._2025.txt', 'txt', 'x.data'].some(txt)).toBe(false);
+  });
+  it('reads endings however they are typed', () => {
+    expect(readEndings('txt, *.DAT;.ledger-2025  .txt')).toEqual(['.txt', '.dat', '.ledger-2025']);
+    expect(readEndings(' . *, ')).toEqual([]);
+  });
+  it('asks about files that could be a journal, nearest the top first', () => {
+    const names = ['notes/2020.txt', 'README.md', 'LICENSE', '.gitignore', '.github/a.txt', 'node_modules/x/a.txt', 'finances.txt', 'ledger', 'logo.PNG', 'build.sh', 'bank.csv', 'p.prices', 'time.timedot', 'books.lgr'];
+    expect(maybeJournals(names)).toEqual(['books.lgr', 'finances.txt', 'ledger', 'notes/2020.txt']);
+    expect(maybeJournals(['README.md', '.gitignore', 'LICENSE'])).toEqual([]);
+  });
+});
+
 describe('sync', () => {
+  it('brings a main file of any name with what it includes, and then other files with an added ending', async () => {
+    const remote = new FakeProvider();
+    remote.put('finances.txt', 'include 2026.lgr\n');
+    remote.put('2026.lgr', X);
+    remote.put('old.txt', X);
+    remote.put('README.md', 'hello');
+    const dev = new Device(remote);
+    expect((await dev.sync()).pulled).toEqual([]);
+    dev.vault = { ...dev.vault, rootFile: 'finances.txt' };
+    expect((await dev.sync()).pulled.sort()).toEqual(['2026.lgr', 'finances.txt']);
+    dev.vault = { ...dev.vault, endings: ['.txt'] };
+    expect((await dev.sync()).pulled).toEqual(['old.txt']);
+    await dev.edit('old.txt', null);
+    expect((await dev.sync()).pushed.concat(remote.text('old.txt') ?? [])).toEqual([]);
+  });
+  it('keeps a file made here when the place lists only what it is asked for', async () => {
+    // A folder on disk is read file by file, so it leaves out what nobody wants.
+    class Folder extends FakeProvider {
+      override async list(wanted: (p: string) => boolean = () => false) {
+        return (await super.list()).filter((f) => wanted(f.path));
+      }
+    }
+    const remote = new Folder();
+    remote.put('main.journal', X);
+    const dev = new Device(remote);
+    await dev.sync();
+    await dev.edit('2027.txt', X);
+    expect((await dev.sync()).pushed).toEqual(['2027.txt']);
+    expect(await dev.sync()).toMatchObject({ deleted: [], pulled: [] });
+    expect(await dev.text('2027.txt')).toBe(X);
+    await dev.edit('2027.txt', null);
+    await dev.sync();
+    expect(remote.text('2027.txt')).toBeUndefined();
+  });
   it('brings files an include line names, whatever their ending, and sends back changes to them', async () => {
     const remote = new FakeProvider();
     remote.put('main.journal', 'include 2025.dat\n');

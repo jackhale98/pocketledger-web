@@ -4,7 +4,7 @@
 
 import { RemoteConflict, RemoteNotFound, type RemoteEntry, type SyncProvider } from '$lib/contracts/storage';
 import { assertVaultPath } from '$lib/sync/paths';
-import { collectFiles, snapshotRevision } from '$lib/vault';
+import { collectFiles, isLedgerFile, snapshotRevision } from '$lib/vault';
 
 /** The browser wants the person to allow access again (it forgets after a restart). */
 export class FolderPermissionError extends Error {
@@ -24,6 +24,8 @@ const rev = (text: string) => snapshotRevision({ text });
 
 export class FolderProvider implements SyncProvider {
   readonly kind = 'fsa' as const;
+  /** As of the last listing, for the check whether anything changed. */
+  #wanted: (path: string) => boolean = isLedgerFile;
   constructor(readonly dir: FileSystemDirectoryHandle) {}
 
   async allowed(): Promise<boolean> {
@@ -37,7 +39,15 @@ export class FolderProvider implements SyncProvider {
   }
 
   /** The files that belong to the journal, except in hidden folders. */
-  async files(): Promise<Record<string, string>> {
+  async files(wanted = this.#wanted): Promise<Record<string, string>> {
+    const found = await this.#found();
+    return collectFiles([...found.keys()], async (p) => (await found.get(p)!.getFile()).text(), wanted);
+  }
+  /** Every file there is, whatever it is called. */
+  async names(): Promise<string[]> {
+    return [...(await this.#found()).keys()];
+  }
+  async #found(): Promise<Map<string, FileSystemFileHandle>> {
     if (!(await this.allowed())) throw new FolderPermissionError();
     const found = new Map<string, FileSystemFileHandle>();
     const walk = async (d: FileSystemDirectoryHandle, prefix: string) => {
@@ -49,10 +59,11 @@ export class FolderProvider implements SyncProvider {
       }
     };
     await walk(this.dir, '');
-    return collectFiles([...found.keys()], async (p) => (await found.get(p)!.getFile()).text());
+    return found;
   }
 
-  async list(): Promise<RemoteEntry[]> {
+  async list(wanted = this.#wanted): Promise<RemoteEntry[]> {
+    this.#wanted = wanted;
     return Object.entries(await this.files()).map(([path, text]) => ({ path, rev: rev(text) }));
   }
 

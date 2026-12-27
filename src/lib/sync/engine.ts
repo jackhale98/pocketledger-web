@@ -50,7 +50,8 @@ import {
 import { keepRemoved, updateFile } from './local';
 import { hasConflictMarkers, merge3 } from './merge';
 import { namedByInclude } from '../journal/close';
-import { pool, syncable } from './paths';
+import { belongsTo } from '$lib/vault/names';
+import { pool } from './paths';
 
 export type ValidateHook = (
   files: Record<string, string>,
@@ -69,7 +70,7 @@ export interface SyncEngineOptions {
   /** Wire to `engine.check` (with the vault's rootFile). Empty array = valid. */
   validate?: ValidateHook | undefined;
   onProgress?: ((p: SyncProgress) => void) | undefined;
-  /** Which vault-relative paths take part (default `syncable`). */
+  /** Which vault-relative paths take part (default: what belongs to the vault by its name). */
   include?: ((path: string) => boolean) | undefined;
   /** Keep both sides of same-place insertions (default true; see merge.ts). */
   unionInsertions?: boolean | undefined;
@@ -132,7 +133,6 @@ const REVISION_KEY = (vaultId: string) => `sync:revision:${vaultId}`;
 export class VaultSyncEngine implements SyncEngine {
   readonly store: VaultStore;
   readonly #opts: SyncEngineOptions;
-  readonly #include: (path: string) => boolean;
   readonly #now: () => number;
   /** One sync per vault at a time (later calls wait for the running one). */
   readonly #queue = new Map<string, Promise<unknown>>();
@@ -140,7 +140,6 @@ export class VaultSyncEngine implements SyncEngine {
   constructor(options: SyncEngineOptions) {
     this.store = options.store;
     this.#opts = options;
-    this.#include = options.include ?? syncable;
     this.#now = options.now ?? Date.now;
   }
 
@@ -250,11 +249,10 @@ export class VaultSyncEngine implements SyncEngine {
     let again = false;
 
     this.#progress(vault.id, 'listing');
-    const [stored, listing] = await Promise.all([
-      this.store.listFiles(vault.id),
-      provider.list(),
-    ]);
+    const include = this.#opts.include ?? belongsTo(vault);
+    const stored = await this.store.listFiles(vault.id);
     const local = new Map(stored.map((f) => [f.path, f]));
+    const listing = await provider.list((p) => include(p) || local.has(p));
 
     // Remote paths, spelled the way this vault already spells them (Dropbox ignores case).
     const spelling = new Map<string, string>();
@@ -268,7 +266,7 @@ export class VaultSyncEngine implements SyncEngine {
       const path = hints.caseInsensitive ? (spelling.get(e.path.toLowerCase()) ?? e.path) : e.path;
       listed.set(path, e.rev);
       remoteName.set(path, e.path);
-      if (this.#include(path) || local.has(path)) remote.set(path, e.rev);
+      if (include(path) || local.has(path)) remote.set(path, e.rev);
     }
 
     const synced = [...local.values()].filter((f) => f.baseRev !== null && !f.deleted);

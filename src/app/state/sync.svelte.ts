@@ -2,8 +2,9 @@
 // git via proxy, or a folder on disk), schedules syncs, validates merges with
 // hledger, and keeps one editing tab per vault.
 
-import { RemoteAuthError, RemoteGone, type FileConflict, type SyncProvider, type SyncResult, type VaultRecord } from '$lib/contracts/storage';
-import { VaultSyncEngine, SyncScheduler, pendingCount } from '$lib/sync';
+import { RemoteAuthError, RemoteGone, type FileConflict, type StoredFile, type SyncProvider, type SyncResult, type VaultRecord } from '$lib/contracts/storage';
+import { namedByInclude } from '$lib/journal/close';
+import { VaultSyncEngine, SyncScheduler, pendingCount, updateFile } from '$lib/sync';
 import { FolderPermissionError, FolderProvider } from '$lib/fsa/provider';
 import { takeSignInResult } from '$lib/auth';
 import { DropboxProvider, DropboxSession } from '$lib/dropbox';
@@ -13,7 +14,7 @@ import { GitHubSession } from '$lib/git/github-session';
 import type { IsoGitWorkspace } from '$lib/git/workspace';
 import { TabCoordinator } from '$lib/pwa/tabs';
 import { authConfig, dropboxAppKey } from '$lib/config';
-import { makeSnapshot } from '$lib/vault';
+import { belongsTo, hasEnding, makeSnapshot } from '$lib/vault';
 import { persistStorage } from '$lib/pwa/register';
 import { app } from './app.svelte';
 import { toasts } from './toast.svelte';
@@ -135,6 +136,29 @@ export async function uploadAgain() {
   await syncNow();
 }
 
+/** Files as a clone has them, for this browser's storage. */
+export const fromClone = (vaultId: string, files: Record<string, string>): StoredFile[] =>
+  Object.entries(files).map(([path, text]) => ({ vaultId, path, text, base: text, baseRev: null, dirty: false, modifiedAt: Date.now() }));
+
+/** Other endings belong to the journal from now on: fetch the files that adds, and let go of those it leaves out. */
+export async function changeEndings(endings: string[]) {
+  const store = app.getStore();
+  if (!app.vault || !store) return;
+  const { id, addTarget, endings: before = [] } = app.vault;
+  await app.updateVault({ endings });
+  const belongs = belongsTo(app.vault);
+  const named = namedByInclude(app.files);
+  const left = before.filter((e) => !endings.includes(e));
+  for (const f of await store.listFiles(id))
+    if (hasEnding(f.path, left) && !belongs(f.path) && !named(f.path) && f.path !== addTarget)
+      await updateFile(store, id, f.path, (cur) => (cur && !cur.dirty ? null : undefined));
+  if (gitWs) {
+    const files = Object.entries(await gitWs.readFiles()).filter(([p]) => app.files[p] == null);
+    await store.putFiles(fromClone(id, Object.fromEntries(files)));
+  } else await syncNow();
+  await app.reloadFromStore();
+}
+
 /** A new access token for a journal whose old one stopped working. */
 export async function replaceToken(token: string) {
   if (!app.vault) return;
@@ -177,7 +201,11 @@ async function attach(vault: VaultRecord) {
       provider = GitHubRestProvider.fromRemote(vault.remote, githubSession(vault.id).token);
     } else if (vault.provider === 'github') {
       const { openGitWorkspace } = await import('$lib/git/browser');
-      gitWs = openGitWorkspace(vault, () => githubSession(vault.id).token(), { validate: (files) => validate(files, vault) });
+      gitWs = openGitWorkspace(vault, () => githubSession(vault.id).token(), {
+        validate: (files) => validate(files, vault),
+        // Files made here count too, whatever they are called.
+        include: (p) => belongsTo(app.vault?.id === vault.id ? app.vault : vault)(p) || (app.vault?.id === vault.id && app.files[p] != null),
+      });
       await refreshGit(true);
       return;
     } else return;

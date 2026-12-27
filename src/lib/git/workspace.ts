@@ -259,8 +259,8 @@ export class IsoGitWorkspace implements GitWorkspace {
     return this.#usual(path) || !!this.#named?.(path);
   }
 
-  /** Every file in the working tree that belongs to the journal (committed or not). */
-  async readFiles(): Promise<Record<string, string>> {
+  /** Every file in the working tree, whatever it is called, except in hidden folders. */
+  async names(): Promise<string[]> {
     const found: string[] = [];
     const walk = async (rel: string) => {
       const abs = rel ? `${this.#o.dir}/${rel}` : this.#o.dir;
@@ -282,9 +282,14 @@ export class IsoGitWorkspace implements GitWorkspace {
       }
     };
     await walk('');
+    return found;
+  }
+
+  /** Every file in the working tree that belongs to the journal (committed or not). */
+  async readFiles(): Promise<Record<string, string>> {
     const gone = new Set<string>();
     const out = await collectFiles(
-      found,
+      await this.names(),
       async (path) => {
         const text = await this.#readWorking(path);
         if (text === null) gone.add(path);
@@ -315,9 +320,12 @@ export class IsoGitWorkspace implements GitWorkspace {
   /** Uncommitted changes to included files, compared with HEAD. */
   async status(): Promise<GitStatusEntry[]> {
     if (!this.#named) await this.readFiles();
+    // Only this app takes files away here, so one that is missing counts, whatever it was called.
+    const here = new Set(await this.names());
+    const gone = new Set((await git.listFiles(this.#local())).filter((p) => !here.has(p)));
     const rows = await git.statusMatrix({
       ...this.#local(),
-      filter: (p) => this.#include(p) && !p.split('/').slice(0, -1).some((s) => s.startsWith('.')),
+      filter: (p) => (this.#include(p) || gone.has(p)) && !p.split('/').slice(0, -1).some((s) => s.startsWith('.')),
     });
     const out: GitStatusEntry[] = [];
     for (const [path, head, workdir] of rows) {

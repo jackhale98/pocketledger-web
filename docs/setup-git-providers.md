@@ -30,6 +30,14 @@ Create a **fine-grained** token at
 A classic token with the `repo` scope also works but grants access to all
 your repositories — prefer fine-grained.
 
+**The address.** Any address of the repository works: copied from the browser
+(`https://github.com/you/finances`, also from a page inside it), as git writes it
+(`git@github.com:you/finances.git`), or just `you/finances`.
+
+**Files with other endings.** hledger reads any text file as a journal. If nothing in the
+repository ends in `.journal`, `.hledger` or `.ledger`, PocketLedger asks which file is the
+main one, say `finances.txt`. The files it includes come along whatever they are called.
+
 **Private, please.** Before connecting, PocketLedger asks GitHub whether the repository is
 public. If it is, it says so and fetches nothing until you have made it private or said
 to use it all the same. On other hosts it can't check, and asks you.

@@ -8,6 +8,7 @@
   import Icon from './components/Icon.svelte';
   import Toasts from './components/Toasts.svelte';
   import ErrorPanel from './components/ErrorPanel.svelte';
+  import MainFile from './components/MainFile.svelte';
   import MissingFiles from './components/MissingFiles.svelte';
   import TxnEditor from './components/TxnEditor.svelte';
   import TxnDetail from './components/TxnDetail.svelte';
@@ -249,6 +250,7 @@
 
 <TxnEditor />
 <TxnDetail />
+<MainFile />
 <Toasts />
 
 <style>

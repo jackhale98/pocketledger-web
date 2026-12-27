@@ -4,10 +4,10 @@
   import { settings } from '../state/settings.svelte';
   import { router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
-  import { syncState } from '../state/sync.svelte';
+  import { changeEndings, syncState } from '../state/sync.svelte';
   import { persistStorage, isIOS, isStandalone } from '$lib/pwa/register';
   import { FolderProvider } from '$lib/fsa/provider';
-  import { guessRootFile, isJournalFile } from '$lib/vault';
+  import { belongsTo, guessRootFile, readEndings } from '$lib/vault';
   import { chosenFolder, chosenTexts } from '../lib/chosen';
   import { newJournalTemplate } from '../lib/template';
   import { canSignIn } from '../lib/signin';
@@ -16,6 +16,7 @@
   import Sheet from '../components/Sheet.svelte';
   import SyncSettings from '../components/SyncSettings.svelte';
   import Connect from '../components/Connect.svelte';
+  import { findMain } from '../components/MainFile.svelte';
 
   let addOpen = $state(router.route.query.get('add') === '1');
   let newOpen = $state(false);
@@ -49,13 +50,20 @@
     const folder = input.hasAttribute('webkitdirectory');
     input.value = '';
     if (!list.length) return;
-    const files = folder ? await chosenFolder(list) : (await chosenTexts(list)).files;
-    if (!Object.keys(files).some(isJournalFile)) {
-      toasts.show(folder ? 'No journal found in that folder' : 'No journal found among those files', { tone: 'error' });
-      return;
-    }
     try {
-      const root = guessRootFile(files)!;
+      let files: Record<string, string>;
+      let root: string | null;
+      if (folder) {
+        const from = chosenFolder(list);
+        ({ files, root } = await findMain((main) => from.files(main ? belongsTo({ rootFile: main }) : undefined), from.names));
+      } else {
+        files = (await chosenTexts(list)).files;
+        root = guessRootFile(files);
+      }
+      if (!root) {
+        toasts.show(folder ? 'No journal found in that folder' : 'No journal found among those files', { tone: 'error' });
+        return;
+      }
       const name = (folder && list[0]!.webkitRelativePath.split('/')[0]) || root.split('/').pop()!.replace(/^\./, '').replace(/\.[^.]+$/, '');
       await app.createVault({ name, provider: 'local', rootFile: root }, files);
       addOpen = false;
@@ -72,13 +80,28 @@
   async function openFolder() {
     try {
       const dir = await (window as unknown as { showDirectoryPicker: (o: object) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker({ mode: 'readwrite' });
-      const files = await new FolderProvider(dir).files();
-      await app.createVault({ name: dir.name, provider: 'fsa' }, files, { synced: true, prepare: async (rec) => app.getStore()!.setSetting(`fsa:${rec.id}`, dir) });
+      const from = new FolderProvider(dir);
+      const { files, root } = await findMain((main) => from.files(main ? belongsTo({ rootFile: main }) : undefined), () => from.names());
+      await app.createVault({ name: dir.name, provider: 'fsa', ...(root ? { rootFile: root } : {}) }, files, { synced: true, prepare: async (rec) => app.getStore()!.setSetting(`fsa:${rec.id}`, dir) });
       addOpen = false;
       toasts.show(`Opened ${dir.name}: edits are saved back to the folder`, { tone: 'ok' });
       router.go('transactions');
     } catch (e) {
       if ((e as Error).name !== 'AbortError') toasts.show((e as Error).message, { tone: 'error' });
+    }
+  }
+
+  async function saveEndings(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const endings = readEndings(input.value);
+    input.value = endings.join(' ');
+    const before = Object.keys(app.files);
+    try {
+      await changeEndings(endings);
+      const found = Object.keys(app.files).filter((f) => !before.includes(f)).length;
+      toasts.show(found ? `Found ${found} more file${found === 1 ? '' : 's'}` : endings.length && syncState.status === 'idle' ? 'Saved. No other files end that way yet.' : 'Saved', { tone: 'ok' });
+    } catch (err) {
+      toasts.show((err as Error).message, { tone: 'error' });
     }
   }
 
@@ -213,7 +236,15 @@
           {#each app.entryFiles.filter((f) => f !== app.vault?.rootFile) as f (f)}<option value={f}>{f}</option>{/each}
         </select>
       </label>
+      {#if app.vault.provider !== 'local'}
+        <label class="field"><span>Other file endings to include</span>
+          <input class="input mono" value={(app.vault.endings ?? []).join(' ')} placeholder=".txt .dat" onchange={saveEndings} autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="endings-hint" />
+        </label>
+      {/if}
     </div>
+    {#if app.vault.provider !== 'local'}
+      <p id="endings-hint" class="muted sm">Files ending in .journal, .hledger, .ledger, .j, .rules or .csv are there already, and so is any file your journal includes, whatever it is called.</p>
+    {/if}
   {/if}
 </section>
 
@@ -317,7 +348,7 @@
     {#if canFsa}
       <button class="choice" type="button" onclick={openFolder}><strong>A folder on this computer</strong><small>Edits the files where they are</small></button>
     {/if}
-    <label class="choice"><strong>Copy files into this browser</strong><small>Journal, rules and CSV files</small>
+    <label class="choice"><strong>Copy files into this browser</strong><small>Journals, rules and CSV files, whatever they end in</small>
       <input class="sr-only" type="file" multiple onchange={importFiles} /></label>
     <label class="choice"><strong>Copy a folder into this browser</strong><small>Keeps included files where they belong</small>
       <input class="sr-only" type="file" webkitdirectory multiple onchange={importFiles} /></label>

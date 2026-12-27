@@ -546,3 +546,27 @@ hledger, and the service worker's arrival reloaded the page in the middle.
   the demo as if the journal were gone.
 * The cover's own small script (`src/inline/waiting.js`) needs nothing else to have
   arrived. After 12 seconds without progress it offers to reload.
+
+## D-041 The person says which files are theirs, when their names don't
+
+**Context.** hledger reads any text file as a journal. D-037 brought in every file an
+`include` line names, but the main file itself still had to end in `.journal`, `.hledger`,
+`.ledger` or `.j` to be found in a repository or folder, and new files had to as well. A file
+with another ending that was uploaded to a journal in a folder on disk went missing here on
+the next look, because the folder's listing left it out.
+
+**Decision.** `belongsTo(vault)` decides by name: the usual endings, the main file whatever it
+is called, and the endings kept in `VaultRecord.endings`. When a place has no journal with a
+usual ending, the app lists the files that could be one and asks (`MainFile.svelte`). A
+README, a license, code and pictures are not offered, so a new repository still goes straight
+to "Start a new journal there". Nothing is guessed from the main file's ending: choosing
+`finances.txt` does not bring in every other `.txt`. Someone who wants that adds `.txt` in
+Settings, and taking it away again removes only the untouched copies on this device.
+
+A file made here stays part of the journal on this device whatever it is called: the sync
+engine tells the provider which files to list, and a git status counts them too. It also
+counts any file missing from the working tree, since only the app removes files there.
+
+**Consequences.** On another device, a file with an unusual ending appears once a journal
+includes it or its ending is added there. The endings are kept per device, like the main
+journal.

@@ -14,7 +14,10 @@ export async function chosenTexts(list: File[]): Promise<{ files: Record<string,
 }
 
 /** The files that belong to the journal in a picked folder, by their path inside it. */
-export async function chosenFolder(list: File[]): Promise<Record<string, string>> {
+export function chosenFolder(list: File[]) {
   const at = new Map(list.map((f) => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, f]));
-  return collectFiles([...at.keys()], (p) => at.get(p)!.text());
+  return {
+    names: async () => [...at.keys()],
+    files: (wanted?: (path: string) => boolean) => collectFiles([...at.keys()], (p) => at.get(p)!.text(), wanted),
+  };
 }

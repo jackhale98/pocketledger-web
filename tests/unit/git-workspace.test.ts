@@ -73,6 +73,20 @@ describe('IsoGitWorkspace', () => {
     expect(await ws.aheadBehind()).toEqual({ ahead: 0, behind: 0 });
   });
 
+  it('takes a main file of any name, and never loses sight of a file taken away', async () => {
+    let extra = '';
+    const ws = open({}, { include: (p) => p.endsWith('.journal') || p === extra });
+    await ws.clone();
+    expect((await ws.names()).sort()).toEqual(['2026.journal', 'README.md', 'main.journal']);
+    extra = 'README.md';
+    expect(Object.keys(await ws.readFiles()).sort()).toEqual(['2026.journal', 'README.md', 'main.journal']);
+    await ws.writeFiles([{ path: 'README.md', text: null }]);
+    extra = '';
+    expect(await ws.status()).toEqual([{ path: 'README.md', status: 'deleted' }]);
+    await ws.discard('README.md');
+    expect(await ws.status()).toEqual([]);
+  });
+
   it('writes, reports status and diffs, commits and pushes', async () => {
     const ws = open();
     await ws.clone();
@@ -307,6 +321,13 @@ describe('git providers', () => {
     expect(parseRepo('https://github.com/me/ledger')?.url).toBe('https://github.com/me/ledger.git');
     expect(parseRepo('https://github.com/me/ledger/tree/main/2026')?.url).toBe('https://github.com/me/ledger.git');
     expect(parseRepo('git@github.com:me/ledger.git')?.url).toBe('https://github.com/me/ledger.git');
+    expect(parseRepo('ssh://git@github.com/me/ledger.git')?.url).toBe('https://github.com/me/ledger.git');
+    expect(parseRepo(' github.com/me/ledger/ ')?.url).toBe('https://github.com/me/ledger.git');
+    expect(parseRepo('https://github.com/me/ledger/settings/access')?.url).toBe('https://github.com/me/ledger.git');
+    expect(parseRepo('https://github.com/me/ledger?tab=readme-ov-file#top')?.url).toBe('https://github.com/me/ledger.git');
+    expect(parseRepo('gitlab.com/group/sub/ledger')).toMatchObject({ url: 'https://gitlab.com/group/sub/ledger.git', owner: 'group/sub' });
+    expect(parseRepo('me.too/ledger.txt')?.slug).toBe('me.too/ledger.txt');
+    expect(parseRepo('ledger')).toBeNull();
     expect(parseRepo('http://github.com/me/ledger')).toBeNull();
     expect(parseRepo('https://github.com/me')).toBeNull();
     expect(parseRepo('')).toBeNull();

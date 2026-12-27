@@ -8,6 +8,7 @@ import http from 'isomorphic-git/http/web';
 import type { PromiseFsClient } from 'isomorphic-git';
 import type { VaultRecord } from '$lib/contracts/storage';
 import { deleteDatabase } from '$lib/store/idb';
+import { belongsTo } from '$lib/vault/names';
 import { IsoGitWorkspace, type IsoGitWorkspaceOptions } from './workspace';
 
 export const GIT_DIR = '/repo';
@@ -21,7 +22,7 @@ export function openGitWorkspace(
 ): IsoGitWorkspace {
   if (vault.remote?.kind !== 'github') throw new Error('This vault is not a git vault.');
   const fs = new LightningFS(gitDbName(vault.id)) as unknown as PromiseFsClient;
-  return new IsoGitWorkspace({ fs, http, dir: GIT_DIR, remote: vault.remote, token, ...extra });
+  return new IsoGitWorkspace({ fs, http, dir: GIT_DIR, remote: vault.remote, token, include: belongsTo(vault), ...extra });
 }
 
 /** Delete a vault's local clone (the remote is untouched). */

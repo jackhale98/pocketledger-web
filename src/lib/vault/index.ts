@@ -3,7 +3,7 @@ import { filesRead, namedByInclude } from '../journal/close';
 import { isConfFile, journalFlags } from './flags';
 import { isEntryFile, isJournalFile, isLedgerFile } from './names';
 
-export { isEntryFile, isJournalFile, isLedgerFile } from './names';
+export { belongsTo, hasEnding, isEntryFile, isJournalFile, isLedgerFile, maybeJournals, readEndings } from './names';
 
 /**
  * Of the files in a folder, those that belong to a journal: the ones with a usual ending, and any

@@ -122,9 +122,14 @@ If *none* of the files synced before are on the remote any more (a renamed
 branch, a moved folder), the sync stops with `RemoteGone` and changes nothing on
 this device.
 
-Only paths for which `syncable(path)` holds take part: extensions `.journal
-.hledger .ledger .j .rules .csv .prices` (case-insensitive), not inside a
-hidden folder (`.git/`, `.trash/`, …). Hidden *files* are allowed.
+Only files that belong to the journal take part (`belongsTo(vault)` in
+`src/lib/vault/names.ts`): extensions `.journal .hledger .ledger .j .rules .csv
+.prices` (case-insensitive), the main journal whatever it is called, and the
+endings the person added (`VaultRecord.endings`), not inside a hidden folder
+(`.git/`, `.trash/`, …). Hidden *files* are allowed. A file an `include` line
+names, or one made on this device, takes part whatever its ending. The engine
+passes this test to `provider.list(wanted)`, because a folder on disk has to read
+files to list them and leaves out the rest.
 
 Syncs of one vault are serialised inside an engine instance; across tabs use
 `TabCoordinator.withSyncLock` (Web Locks).

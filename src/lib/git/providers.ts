@@ -66,7 +66,8 @@ export function parseRepo(input: string, defaultHost = 'github.com'): RepoLocati
   }
   let url: URL;
   try {
-    url = new URL(value.replace(/^git@([^:]+):/, 'https://$1/'));
+    // Also as git writes it, and as copied without the https://.
+    url = new URL(value.replace(/^(?:ssh:\/\/)?git@([^:/]+)[:/]/, 'https://$1/').replace(/^(?=[\w-]+(?:\.[\w-]+)+\/)/, 'https://'));
   } catch {
     return null;
   }
@@ -77,7 +78,9 @@ export function parseRepo(input: string, defaultHost = 'github.com'): RepoLocati
     .replace(/\.git$/, '')
     .replace(/\/(?:tree|blob|src)\/.*$/, '')
     .split('/')
-    .filter(Boolean);
+    .filter(Boolean)
+    // On GitHub the address of any page inside a repository will do (elsewhere, groups can be nested).
+    .slice(0, url.host === 'github.com' ? 2 : undefined);
   if (parts.length < 2) return null;
   const owner = parts.slice(0, -1).join('/');
   const repo = parts.at(-1)!;

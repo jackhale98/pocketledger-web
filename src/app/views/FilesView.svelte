@@ -2,9 +2,9 @@
   // Vault files: browse, view with line numbers, edit as text (validated by hledger before saving).
   import type { EngineError } from '$lib/contracts/engine';
   import { chosenTexts } from '../lib/chosen';
-  import { makeSnapshot, isJournalFile, isLedgerFile } from '$lib/vault';
+  import { makeSnapshot, isJournalFile } from '$lib/vault';
   import { deleteFile, renameFile } from '$lib/journal/files';
-    import { assertVaultPath, forgetRemoved, removedFiles } from '$lib/sync';
+  import { assertVaultPath, forgetRemoved, removedFiles } from '$lib/sync';
   import { app, SaveError } from '../state/app.svelte';
   import { href, router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
@@ -90,11 +90,9 @@
   }
   async function create() {
     const name = newName.trim().replace(/^\/+/, '');
-    if (!name || app.files[name] != null) return;
-    if (!isLedgerFile(name)) {
-      toasts.show('Use a journal, rules or CSV extension (.journal, .rules, .csv…)', { tone: 'error' });
-      return;
-    }
+    if (!name) return;
+    const problem = nameProblem(name);
+    if (problem) return void toasts.show(problem, { tone: 'error' });
     try {
       await app.commitFiles({ ...app.files, [name]: `; ${name}\n` }, `create ${name}`);
       newName = '';
@@ -116,20 +114,18 @@
   let deleting = $state(false);
   const isRoot = $derived(file === app.vault?.rootFile);
   const isJournal = (f: string) => isJournalFile(f) || /\.(timeclock|timedot)$/i.test(f);
-  const ending = (f: string) => /\.[^./]+$/.exec(f)?.[0] ?? '';
   const entries = $derived((text ?? '').split('\n').filter((l) => /^\d/.test(l)).length);
-  const renameProblem = $derived.by(() => {
-    const to = renameTo.trim();
-    if (!to || to === file) return '';
-    if (app.files[to] != null) return 'There is already a file with this name.';
-    if (!isLedgerFile(to) && ending(to) !== ending(file)) return 'Keep a journal, rules or CSV ending, such as .journal.';
+  /** Any ending will do: hledger reads files it doesn't know as journals. */
+  function nameProblem(name: string) {
+    if (app.files[name] != null) return 'There is already a file with this name.';
     try {
-      assertVaultPath(to);
+      assertVaultPath(name);
     } catch {
       return 'This name can\'t be used.';
     }
-    return '';
-  });
+    return /(^|\/)\.[^/]*\//.test(name) ? 'Folders that start with a dot are hidden and don\'t sync.' : '';
+  }
+  const renameProblem = $derived(!renameTo.trim() || renameTo.trim() === file ? '' : nameProblem(renameTo.trim()));
   async function change(next: Record<string, string>, label: string, done: string, then: () => void) {
     const base = app.files;
     saving = true;

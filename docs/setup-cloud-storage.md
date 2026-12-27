@@ -67,7 +67,10 @@ deployment apply for *production* status on the app's Settings tab.
 ## How sync behaves
 
 * Files with journal extensions (`.journal .hledger .ledger .j .rules .csv
-  .prices`) under the vault folder are synced; everything else is ignored.
+  .prices`) under the vault folder are synced, and so are the main journal and
+  the files it includes, whatever they are called. For others, such as `.txt`
+  files nothing includes, add their ending in Settings (*Other file endings to
+  include*). Everything else is ignored.
 * Edits are saved locally first and uploaded shortly after (2 s after the
   last save), when the device comes back online, and on a periodic check
   (every minute, slowing to every 5 minutes while nothing changes).

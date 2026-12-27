@@ -17,6 +17,8 @@ export interface VaultRecord {
   remote?: DropboxRemote | GitRemote | null;
   /** Default target for new transactions (vault-relative); null = rootFile. */
   addTarget?: string | null;
+  /** Endings that belong to this journal besides the usual ones, e.g. `.txt` (lower case, with the dot). */
+  endings?: string[];
   /** Parts of one journal to look at on their own, e.g. business and personal (see src/app/lib/books.ts). */
   books?: Books | null;
   /** Vault is in a conflicted state after a merge that failed `check`. */
@@ -104,7 +106,8 @@ export interface RemoteEntry {
 /** A remote file service, as seen by the sync engine. Paths are vault-relative. */
 export interface SyncProvider {
   readonly kind: ProviderKind;
-  list(): Promise<RemoteEntry[]>;
+  /** `wanted`: which files the journal is after. A provider that has to read files to list them leaves out the rest. */
+  list(wanted?: (path: string) => boolean): Promise<RemoteEntry[]>;
   read(path: string): Promise<{ text: string; rev: string }>;
   /** With `rev`: only if the remote still has that revision (else throws RemoteConflict). Without: only if absent. */
   write(path: string, text: string, rev: string | null): Promise<{ rev: string }>;

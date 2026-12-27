@@ -12,13 +12,14 @@
   import { installUrl, isPublic, listRepos, type GitHubRepo } from '$lib/git/github-repos';
   import { parseRepo, proxyProblem } from '$lib/git/providers';
   import { VaultSyncEngine, localTexts, saveLocal } from '$lib/sync';
-  import { guessRootFile } from '$lib/vault';
+  import { belongsTo } from '$lib/vault';
   import { canSignIn, signIn } from '../lib/signin';
   import { newJournalTemplate } from '../lib/template';
   import { app } from '../state/app.svelte';
   import { router } from '../state/router.svelte';
-  import { githubSession } from '../state/sync.svelte';
+  import { fromClone, githubSession } from '../state/sync.svelte';
   import { toasts } from '../state/toast.svelte';
+  import { findMain } from './MainFile.svelte';
   import Sheet from './Sheet.svelte';
 
   const PENDING = 'pl:connect-dropbox';
@@ -69,21 +70,26 @@
     await app.deleteVault(rec.id).catch(() => {});
   }
 
-  async function finalize(rec: VaultRecord, create = false) {
-    let files = await localTexts(store(), rec.id);
-    if (create && !guessRootFile(files)) {
-      await saveLocal(store(), rec.id, [{ path: 'main.journal', text: newJournalTemplate('$') }]);
+  /** `load`: bring the files that belong to `rec` here. `names`: what else there is. */
+  async function finalize(rec: VaultRecord, load: (rec: VaultRecord) => Promise<unknown>, names: () => Promise<string[]>, create = false) {
+    const read = async (main = rec.rootFile) => {
+      await load({ ...rec, rootFile: main });
+      return localTexts(store(), rec.id);
+    };
+    let { files, root } = await findMain(read, create ? async () => [] : names);
+    if (!root && create) {
+      root = 'main.journal';
+      await saveLocal(store(), rec.id, [{ path: root, text: newJournalTemplate('$') }]);
       files = await localTexts(store(), rec.id);
     }
-    const root = guessRootFile(files);
     if (!root) {
       empty = true;
-      throw new Error('No journal (.journal, .hledger or .ledger file) was found there. Check the name, or start a new journal in that place.');
+      throw new Error('No journal was found there. Check the address and the branch or folder, or start a new journal in that place.');
     }
     await store().putVault({ ...rec, rootFile: root });
     await app.refreshVaults();
     await app.openVault(rec.id);
-    toasts.show(`Connected “${rec.name}” (${Object.keys(files).length} files)`, { tone: 'ok' });
+    toasts.show(`Connected “${rec.name}” (${Object.keys(files).length} file${Object.keys(files).length === 1 ? '' : 's'})`, { tone: 'ok' });
     // Closed first: a sheet closed by the change of page would go back to Settings.
     open = false;
     await tick();
@@ -213,8 +219,8 @@
       made = rec;
       await new DropboxSession({ store: store(), vaultId: rec.id, appKey: dropboxAppKey() ?? '' }).save(tokens);
       const provider = DropboxProvider.forVault(rec, store(), { appKey: dropboxAppKey() ?? '' });
-      await new VaultSyncEngine({ store: store() }).sync(rec, provider);
-      await finalize(rec, create);
+      const engine = new VaultSyncEngine({ store: store() });
+      await finalize(rec, (r) => engine.sync(r, provider), async () => (await provider.list()).map((f) => f.path), create);
     } catch (e) {
       if (made) await discard(made);
       error = (e as Error).message;
@@ -233,14 +239,16 @@
     const chosen = held ? picked : null;
     const place = chosen?.slug ?? repo.trim();
     const how = chosen ? 'rest' : transport;
-    const url = place.startsWith('http') ? place : `https://github.com/${place.replace(/\.git$/, '')}.git`;
     try {
+      const at = parseRepo(place);
+      if (!at) throw new Error(`“${place}” is not the address of a repository. It looks like https://github.com/you/finances.`);
+      const url = at.url;
       const problem = how === 'git' ? proxyProblem(proxy) : null;
       if (problem) throw new Error(problem);
       if (await doubtful(place, url, how, chosen && held ? held.accessToken : tokenText.trim())) return;
       const rec: VaultRecord = {
         id: crypto.randomUUID(),
-        name: (chosen ? chosen.name : name.trim()) || repo.split('/').pop()?.replace(/\.git$/, '') || 'GitHub',
+        name: (chosen ? chosen.name : name.trim()) || at.repo,
         provider: 'github',
         rootFile: 'main.journal',
         createdAt: Date.now(),
@@ -260,18 +268,20 @@
       if (chosen && held) await session.save(held);
       else await session.savePersonalToken(tokenText.trim());
       if (how === 'rest') {
-        await new VaultSyncEngine({ store: store() }).sync(rec, GitHubRestProvider.fromRemote(rec.remote as never, session.token));
+        const engine = new VaultSyncEngine({ store: store() });
+        const provider = GitHubRestProvider.fromRemote(rec.remote as never, session.token);
+        await finalize(rec, (r) => engine.sync(r, provider), async () => (await provider.list()).map((f) => f.path), create);
       } else {
         const { openGitWorkspace } = await import('$lib/git/browser');
-        const ws = openGitWorkspace(rec, () => session.token());
+        let now = rec;
+        const ws = openGitWorkspace(rec, () => session.token(), { include: (p) => belongsTo(now)(p) });
         await ws.clone();
-        const files = await ws.readFiles();
-        await store().putFiles(
-          Object.entries(files)
-            .map(([path, text]) => ({ vaultId: rec.id, path, text, base: text, baseRev: null, dirty: false, modifiedAt: Date.now() })),
-        );
+        const load = async (r: VaultRecord) => {
+          now = r;
+          await store().putFiles(fromClone(rec.id, await ws.readFiles()));
+        };
+        await finalize(rec, load, () => ws.names(), create);
       }
-      await finalize(rec, create);
       tokenText = '';
       // The journal has the tokens now. A refresh token works once, so nothing else may keep them.
       hold(null);
@@ -336,10 +346,11 @@
     {/if}
   {:else}
     <form class="form" onsubmit={(e) => { e.preventDefault(); void connectGitHub(); }}>
-      <label class="field"><span>Repository</span><input class="input mono" bind:value={repo} placeholder="owner/finances" required /></label>
+      <label class="field"><span>Repository address</span><input class="input mono" bind:value={repo} placeholder="https://github.com/you/finances" autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="repo-hint" required /></label>
+      <p id="repo-hint" class="muted small hint">Copy it from your browser while the repository is open on GitHub. <code>you/finances</code> works too.</p>
       <div class="two">
         <label class="field"><span>Branch</span><input class="input mono" bind:value={branch} /></label>
-        <label class="field"><span>Name</span><input class="input" bind:value={name} placeholder="(repository name)" /></label>
+        <label class="field"><span>Name in PocketLedger</span><input class="input" bind:value={name} placeholder="The repository's name" /></label>
       </div>
       <label class="field"><span>Personal access token</span><input class="input mono" type="password" autocomplete="off" bind:value={tokenText} required /></label>
       <p class="muted small">A fine-grained token with <strong>Contents: read and write</strong> on this repository. It is stored only in this browser.</p>
@@ -376,6 +387,7 @@
 
 <style>
   .form { display: grid; gap: 12px; }
+  .hint { margin-top: -6px; }
   h3 { font-size: var(--fs-l); overflow-wrap: anywhere; outline: none; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 10px; }
   fieldset { border: 0; padding: 0; margin: 0; }

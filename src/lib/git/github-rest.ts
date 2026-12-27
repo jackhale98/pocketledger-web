@@ -76,7 +76,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
   ): GitHubRestProvider {
     const loc = parseRepo(remote.url);
     if (!loc || loc.host !== 'github.com')
-      throw new Error('REST mode works with github.com repositories only.');
+      throw new Error('Automatic works with repositories on github.com only. For another host, choose By hand.');
     return new GitHubRestProvider({
       owner: loc.owner,
       repo: loc.repo,

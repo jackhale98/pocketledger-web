@@ -105,6 +105,75 @@ test('the same entry changed in two places: choose one, and only a valid result 
   expect(gh.has('Opening')).toBe(true);
 });
 
+test('a ledger with endings of its own: choose the main file once, and add the others by their ending', async ({ page }) => {
+  const gh = new FakeGitHub({ 'README.md': '# My money', 'finances.txt': 'include 2026.lgr\n\n' + COFFEE, '2026.lgr': MAIN.replace('include b.journal\n\n', ''), 'old.txt': COFFEE, 'logo.png': 'x' });
+  await connect(page, gh);
+  const ask = page.getByRole('dialog', { name: 'Which file is your main journal?' });
+  const main = ask.getByLabel('Main journal');
+  await expect(main.getByRole('option')).toHaveText(['2026.lgr', 'finances.txt', 'old.txt']);
+  await expect(main).toHaveValue('2026.lgr');
+  await main.selectOption('finances.txt');
+  await ask.getByRole('button', { name: 'Use this file' }).click();
+  await expect(page.getByText('Connected “finances” (2 files)')).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+  await add(page, { desc: 'Written here', to: 'expenses:food', amount: '4', from: 'assets:checking' });
+  // Into the file for its year, as with the usual endings.
+  await expect.poll(() => gh.files.get('2026.lgr'), { timeout: 20_000 }).toContain('Written here');
+
+  // Files nobody includes come along by their ending, and leave with it.
+  await go(page, 'settings');
+  const endings = page.getByLabel('Other file endings to include');
+  await endings.fill('txt');
+  await endings.press('Enter');
+  await expect(page.getByText('Found 1 more file')).toBeVisible();
+  await expect(endings).toHaveValue('.txt');
+  await go(page, 'files');
+  await expect(page.locator('main .list a')).toContainText(['2026.lgr', 'finances.txt', 'old.txt']);
+  await go(page, 'settings');
+  await endings.fill('');
+  await endings.press('Enter');
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await go(page, 'files');
+  await expect(page.locator('main .list a')).toHaveCount(2);
+  expect(gh.files.has('old.txt')).toBe(true);
+
+  // A new file may end in anything.
+  await page.getByLabel('New file').fill('2027.dat');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.locator('main h2.mono')).toHaveText('2027.dat');
+  await expect.poll(() => gh.files.has('2027.dat'), { timeout: 20_000 }).toBe(true);
+});
+
+test('a new repository with only a README: nothing to choose, start a journal there', async ({ page }) => {
+  const gh = new FakeGitHub({ 'README.md': '# finances', '.gitignore': '' });
+  await connect(page, gh);
+  const d = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await expect(d.getByRole('alert')).toContainText('No journal was found there.');
+  await d.getByRole('button', { name: 'Start a new journal there' }).click();
+  await expect(page.getByText(/Connected “finances”/)).toBeVisible();
+  await expect.poll(() => gh.files.has('main.journal'), { timeout: 20_000 }).toBe(true);
+});
+
+test('the repository’s address, however it was copied', async ({ page }) => {
+  const gh = new FakeGitHub({ 'main.journal': COFFEE });
+  await page.route('https://api.github.com/**', (r) => gh.handle(r));
+  await openDemo(page);
+  await go(page, 'settings?connect=github');
+  const d = page.getByRole('dialog', { name: 'Connect GitHub' });
+  await d.getByRole('button', { name: 'Use an access token instead' }).click();
+  const address = d.getByLabel('Repository address');
+  await expect(address).toHaveAccessibleDescription(/Copy it from your browser/);
+  await address.fill('finances');
+  await d.getByLabel('Personal access token').fill('not-a-real-token');
+  await d.getByRole('button', { name: 'Connect' }).click();
+  await expect(d.getByRole('alert')).toHaveText('“finances” is not the address of a repository. It looks like https://github.com/you/finances.');
+  expect(gh.asked).toEqual([]);
+  await address.fill('github.com/someone/finances/tree/main?tab=readme');
+  await d.getByRole('button', { name: 'Connect' }).click();
+  await expect(page.getByText('Connected “finances” (1 file)')).toBeVisible();
+  expect(new Set(gh.asked.filter((p) => p.startsWith('/repos/')).map((p) => p.split('/').slice(0, 4).join('/')))).toEqual(new Set(['/repos/someone/finances']));
+});
+
 test('a missing branch deletes nothing here', async ({ page }) => {
   const gh = await connected(page);
   gh.gone = true;
@@ -183,6 +252,50 @@ test('a mistyped token leaves no broken journal behind', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Connect GitHub' }).getByRole('alert')).toBeVisible();
   await page.getByRole('dialog', { name: 'Connect GitHub' }).getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('region', { name: 'Journals' }).getByRole('button', { name: /^Remove/ })).toHaveCount(0);
+});
+
+test('a folder on disk whose journal is a .txt file, and a file made here with another ending', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> };
+    w.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('plain', { create: true });
+    const proto = FileSystemHandle.prototype as unknown as { queryPermission: () => Promise<string> };
+    proto.queryPermission = async () => 'granted';
+  });
+  await openDemo(page);
+  await page.evaluate(async (t) => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('plain', { create: true });
+    for (const [name, text] of [['money.txt', t], ['todo.txt', 'milk']] as const) {
+      const w = await (await d.getFileHandle(name, { create: true })).createWritable();
+      await w.write(text);
+      await w.close();
+    }
+  }, COFFEE);
+  await go(page, 'settings?add=1');
+  await page.getByRole('button', { name: 'A folder on this computer' }).click();
+  const ask = page.getByRole('dialog', { name: 'Which file is your main journal?' });
+  await expect(ask.getByLabel('Main journal').getByRole('option')).toHaveText(['money.txt', 'todo.txt']);
+  await ask.getByRole('button', { name: 'Use this file' }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await go(page, 'files');
+  await expect(page.locator('main .list a')).toHaveCount(1);
+  await page.getByLabel('New file').fill('2027.dat');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.locator('main h2.mono')).toHaveText('2027.dat');
+  // It is in the folder, and the next look at the folder doesn't take it for a file someone deleted.
+  const there = () => page.evaluate(async () => (await (await navigator.storage.getDirectory()).getDirectoryHandle('plain')).getFileHandle('2027.dat').then(() => true, () => false));
+  await expect.poll(there, { timeout: 20_000 }).toBe(true);
+  await page.evaluate(async (t) => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('plain');
+    const w = await (await d.getFileHandle('money.txt')).createWritable();
+    await w.write(t);
+    await w.close();
+    window.dispatchEvent(new Event('online'));
+  }, `${COFFEE}\n2026-12-10 EDITED ELSEWHERE\n    expenses:food   $7\n    assets:checking\n`);
+  await go(page, 'transactions');
+  await expect(rows(page)).toHaveCount(2, { timeout: 20_000 });
+  await go(page, 'files');
+  await expect(page.locator('main .list a')).toHaveCount(2);
+  await expect(page.getByRole('region', { name: 'Removed by a sync' })).toHaveCount(0);
 });
 
 test('a folder on disk: edits made in another editor are kept, also after a browser restart', async ({ page }) => {

@@ -241,7 +241,7 @@ export class AppState {
   async createVault(init: Omit<VaultRecord, 'id' | 'createdAt' | 'lastOpenedAt' | 'rootFile'> & { rootFile?: string }, files: Record<string, string>, opts: { synced?: boolean; prepare?: (rec: VaultRecord) => Promise<void> } = {}) {
     if (!this.store) throw new Error('This browser does not allow local storage, so only the demo is available.');
     const rootFile = init.rootFile ?? guessRootFile(files);
-    if (!rootFile) throw new Error('No journal file found (.journal, .hledger, .ledger or .j).');
+    if (!rootFile) throw new Error('No journal was found there.');
     const rec: VaultRecord = { ...init, rootFile, id: crypto.randomUUID(), createdAt: Date.now(), lastOpenedAt: Date.now() };
     await this.store.putVault(rec);
     await this.store.putFiles(
