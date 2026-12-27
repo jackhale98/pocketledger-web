@@ -7,6 +7,9 @@ const MAIN = 'include b.journal\n\n2026-12-01 Opening\n    assets:checking   $10
 const COFFEE = '2026-12-03 Coffee\n    expenses:coffee   $3\n    assets:checking\n';
 const PARTNER = '\n2026-12-10 PARTNER groceries\n    expenses:food   $80\n    assets:checking\n';
 
+// WebKit's requests can't be answered by the test while a service worker runs: they would reach the real GitHub.
+test.use({ serviceWorkers: 'block' });
+
 let repo: GitHubRepo;
 test.afterEach(() => repo?.close());
 
