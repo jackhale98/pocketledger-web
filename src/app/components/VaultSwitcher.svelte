@@ -18,7 +18,7 @@
 <div class="vs" bind:this={root} onkeydown={(e) => { if (e.key === 'Escape') open = false; }}>
   <button class="current" type="button" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)} title="Switch journal">
     <span class="name">{app.vault?.name ?? 'No journal'}</span>
-    {#if syncState.status === 'syncing'}<small class="muted">syncing</small>{:else if syncState.pending > 0}<small><mark>{syncState.pending} to upload</mark></small>{/if}
+    {#if syncState.status === 'syncing'}<small class="muted">syncing</small>{:else if syncState.pending > 0}<small><mark>{syncState.pending} to upload</mark></small>{:else if syncState.git?.changed.length}<small><mark>{syncState.git.changed.length} to commit</mark></small>{:else if syncState.git?.ahead}<small><mark>{syncState.git.ahead} to push</mark></small>{/if}
     <Icon name="chevron-down" size={16} />
   </button>
   {#if open}

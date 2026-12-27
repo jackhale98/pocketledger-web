@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import { app } from './state/app.svelte';
   import { router, href } from './state/router.svelte';
   import { editor } from './state/editor.svelte';
@@ -20,7 +20,6 @@
   import StatementsView from './views/StatementsView.svelte';
   import BudgetView from './views/BudgetView.svelte';
   import MoreView from './views/MoreView.svelte';
-  import SettingsView from './views/SettingsView.svelte';
   import ReconcileView from './views/ReconcileView.svelte';
   import CloseYearView from './views/CloseYearView.svelte';
   import ConsoleView from './views/ConsoleView.svelte';
@@ -225,13 +224,13 @@
         {:else if view === 'recurring'}<ReportsView page="forecast" rulesFirst />
         {:else if view === 'statements'}<StatementsView />
         {:else if view === 'budget'}<BudgetView />
-        {:else if view === 'import'}{#await import('./views/ImportView.svelte')}<div class="skeleton" style="height:200px"></div>{:then page}<page.default />{:catch}<p>This page could not be loaded. Check your connection and open it again.</p>{/await}
+        {:else if view === 'import'}{@render later(import('./views/ImportView.svelte'))}
         {:else if view === 'reconcile'}<ReconcileView />
         {:else if view === 'close'}<CloseYearView />
         {:else if view === 'console'}<ConsoleView />
         {:else if view === 'check'}<CheckView />
         {:else if view === 'files'}<FilesView />
-        {:else if view === 'settings'}<SettingsView />
+        {:else if view === 'settings'}{@render later(import('./views/SettingsView.svelte'))}
         {:else if view === 'more'}<MoreView items={SECONDARY} />
         {:else}<TransactionsView />{/if}
       {/if}
@@ -247,6 +246,11 @@
     {/each}
   </nav>
 </div>
+
+<!-- Pages most visits don't need load when opened. -->
+{#snippet later(loading: Promise<{ default: Component }>)}
+  {#await loading}<div class="skeleton" style="height:200px"></div>{:then page}<page.default />{:catch}<p>This page could not be loaded. Check your connection and open it again.</p>{/await}
+{/snippet}
 
 <TxnEditor />
 <TxnDetail />

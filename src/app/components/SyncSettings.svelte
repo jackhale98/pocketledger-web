@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { FileConflict } from '$lib/contracts/storage';
   import { app } from '../state/app.svelte';
-  import { syncState, syncNow, gitCommit, gitPull, gitPush, refreshGit, resolveConflict, checkResolution, uploadAgain, allowFolder, replaceToken } from '../state/sync.svelte';
+  import { syncState, syncNow, gitCommit, gitPull, gitPush, refreshGit, resolveConflict, setByHand, checkResolution, uploadAgain, allowFolder, replaceToken } from '../state/sync.svelte';
   import { canSignIn, signIn } from '../lib/signin';
   import ConflictPicker from './ConflictPicker.svelte';
   import Sheet from './Sheet.svelte';
@@ -76,6 +76,7 @@
       <button class="btn small" type="button" onclick={() => run(syncNow)} disabled={busy || syncState.status === 'syncing'}>Sync now</button>
       {#if syncState.status === 'gone'}<button class="btn small" type="button" onclick={() => run(uploadAgain)} disabled={busy}>Put this device's files back there</button>{/if}
     </div>
+    {#if v.remote.kind === 'github'}<p class="small muted">Every change is a commit of its own. <button class="link" type="button" onclick={() => run(() => setByHand(true))} disabled={busy || app.readOnly}>Commit by hand instead</button></p>{/if}
   {:else if v?.remote?.kind === 'github'}
     <dl class="kv">
       <dt>Repository</dt><dd class="mono small">{v.remote.url}, branch {v.remote.branch}</dd>
@@ -86,15 +87,16 @@
       <div class="row">
         <label class="sr-only" for="commit-msg">Commit message</label>
         <input id="commit-msg" class="input" bind:value={message} />
-        <button class="btn small primary" type="button" onclick={() => run(() => gitCommit(message))} disabled={busy || !message.trim()}>Commit</button>
+        <button class="btn small primary" type="button" onclick={() => run(() => gitCommit(message))} disabled={busy || app.readOnly || !message.trim()}>Commit</button>
       </div>
     {:else}<p class="muted small">No uncommitted changes.</p>{/if}
     {#if syncState.message}<p class="neg small">{syncState.message}</p>{/if}
     <div class="row">
-      <button class="btn small" type="button" onclick={() => run(() => gitPull())} disabled={busy}>Pull</button>
-      <button class="btn small" type="button" onclick={() => run(gitPush)} disabled={busy || !syncState.git?.ahead}>Push</button>
+      <button class="btn small" type="button" onclick={() => run(() => gitPull())} disabled={busy || app.readOnly}>Pull</button>
+      <button class="btn small" type="button" onclick={() => run(gitPush)} disabled={busy || app.readOnly || !syncState.git?.ahead}>Push</button>
       <button class="btn small ghost" type="button" onclick={() => run(() => refreshGit(true))} disabled={busy}>Refresh</button>
     </div>
+    {#if v.remote.transport === 'api'}<p class="small muted">Commits stay on this device until you push. <button class="link" type="button" onclick={() => run(() => setByHand(false))} disabled={busy || app.readOnly}>Save every change by itself instead</button></p>{/if}
   {/if}
 
   {#if syncState.status === 'signin'}

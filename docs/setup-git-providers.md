@@ -1,19 +1,19 @@
 # Setting up GitHub (and other git hosts)
 
-PocketLedger can keep a vault in a GitHub repository in two ways
+PocketLedger can keep a journal in a git repository in three ways. The person
+chooses *Automatic* or *By hand*; the address decides the rest
 (`GitRemote.transport`):
 
-| | **REST mode** (`'rest'`) | **Git mode** (`'git'`) |
-| --- | --- | --- |
-| How | GitHub Contents API on `api.github.com` | real git (isomorphic-git) in the browser |
-| Needs a proxy | **No** — api.github.com sends CORS headers | **Yes** — git hosts don't; use the worker |
-| Hosts | github.com only | GitHub, GitLab, Bitbucket, Codeberg, + your own |
-| Workflow | automatic sync like Dropbox; each changed file is one commit | explicit commit / pull / push, history, diffs |
-| Good for | "just keep my journal on GitHub" | people who want git |
+| | **Automatic** (`'rest'`) | **By hand** on github.com (`'api'`) | **By hand** elsewhere (`'git'`) |
+| --- | --- | --- | --- |
+| How | GitHub's API | GitHub's API | real git (isomorphic-git) in the browser |
+| Needs a proxy | **No** | **No** | **Yes**, git hosts are closed to web pages; use the worker |
+| Hosts | github.com | github.com | GitLab, Bitbucket, Codeberg, your own |
+| Workflow | like Dropbox; each changed file is a commit | you commit, pull and push | you commit, pull and push |
 
-Both authenticate with a **personal access token** (PAT). With
-["Sign in with GitHub"](#sign-in-with-github) set up, REST mode needs no token
-made by hand.
+All of them authenticate with a **personal access token** (PAT). With
+["Sign in with GitHub"](#sign-in-with-github) set up, a repository on GitHub
+needs no token made by hand.
 
 ## Personal access token
 
@@ -49,28 +49,48 @@ offer fine-grained tokens for a repository that belongs to someone else's
 personal account, so the invited person needs a *classic* token with the `repo`
 scope, or the repository has to belong to an organisation you are both in.
 
-Other hosts (git mode): GitLab — a personal/project access token with
+Other hosts: GitLab — a personal/project access token with
 `read_repository` and `write_repository`; Bitbucket — a repository access
 token with read/write; Codeberg/Gitea — an access token with repository
 read/write.
 
 The token is stored only in this browser (IndexedDB `secrets` store, key
 `vault:<vaultId>:github-token`), never in the vault record, never exported,
-and sent only to the git host (through the proxy in git mode — the worker
+and sent only to GitHub, or for another host through the proxy (the worker
 streams it through and does not log it).
 
-## REST mode (no proxy)
+## Automatic
 
-Nothing to deploy: pick REST mode, enter `owner/repo`, the branch and the
-token. Limits: github.com only; repositories with more than ~100 000 files
-are refused (`truncated` tree); each sync that uploads N files makes N
-commits (messages like `Update 2026.journal (PocketLedger)`).
+Nothing to deploy: enter the address, the branch and the token. Limits:
+github.com only; repositories with more than ~100 000 files are refused
+(`truncated` tree); each sync that uploads N files makes N commits (messages like
+`Update 2026.journal (PocketLedger)`).
 
-## Git mode: the CORS proxy
+## By hand on GitHub
+
+The same token, and nothing to deploy. Changes stay on the device. Settings → Sync
+lists the changed files and has **Commit**, **Pull** and **Push**:
+
+* **Commit** records all changed files with your message. It works offline.
+* **Pull** brings in what others pushed. If you have commits that are not pushed, a
+  merge commit joins the two. A file you changed and did not commit is never
+  touched: commit first. If the same lines changed on both sides, you choose.
+* **Push** makes your commits on GitHub, with their messages and times, and moves the
+  branch. It never forces. If GitHub has newer commits, pull first.
+
+Commits carry the name on your GitHub account and the private address GitHub gives
+everyone (`…@users.noreply.github.com`). They are not signed. A branch that takes changes
+only through pull requests refuses the push and says so.
+
+A journal that is connected already can change over: **Settings → Sync → Commit by hand
+instead**, and back once everything is pushed. When you start a *new* journal in an
+empty place, its first file is uploaded at once.
+
+## By hand on other hosts: the CORS proxy
 
 isomorphic-git sends git's smart-HTTP requests to
 `<proxy>/<host>/<owner>/<repo>.git/...`. The app fills in the site's own proxy, set
-when it is built with `PUBLIC_GIT_PROXY`. Without one there is no default: *By hand*
+when it is built with `PUBLIC_GIT_PROXY`. Without one there is no default: the form
 refuses to connect until you enter the address of your own, which the site's content
 security policy must allow too (`PUBLIC_CSP_CONNECT_EXTRA`).
 
@@ -173,6 +193,6 @@ invited person never sees more than their invitation covers.
 | Variable | Used for | Default |
 | --- | --- | --- |
 | `PUBLIC_DROPBOX_APP_KEY` | Dropbox sign-in | unset → no Dropbox |
-| `PUBLIC_GIT_PROXY` | git-mode CORS proxy and GitHub OAuth worker | unset → no proxy, no sign-in |
+| `PUBLIC_GIT_PROXY` | CORS proxy for other git hosts, and GitHub sign-in worker | unset → no proxy, no sign-in |
 | `PUBLIC_GITHUB_CLIENT_ID` | "Sign in with GitHub" (needs `PUBLIC_GIT_PROXY` too) | unset → PAT only |
 | `PUBLIC_GITHUB_APP` | where people choose the app's repositories | unset → no link to that page |

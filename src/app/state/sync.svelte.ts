@@ -1,8 +1,8 @@
-// Sync controller: connects the open vault to its provider (Dropbox, GitHub REST,
-// git via proxy, or a folder on disk), schedules syncs, validates merges with
+// Sync controller: connects the open vault to its provider (Dropbox, GitHub, git
+// via proxy, or a folder on disk), schedules syncs, validates merges with
 // hledger, and keeps one editing tab per vault.
 
-import { RemoteAuthError, RemoteGone, type FileConflict, type StoredFile, type SyncProvider, type SyncResult, type VaultRecord } from '$lib/contracts/storage';
+import { RemoteAuthError, RemoteGone, type FileConflict, type GitRemote, type StoredFile, type SyncProvider, type SyncResult, type VaultRecord } from '$lib/contracts/storage';
 import { namedByInclude } from '$lib/journal/close';
 import { VaultSyncEngine, SyncScheduler, pendingCount, updateFile } from '$lib/sync';
 import { FolderPermissionError, FolderProvider } from '$lib/fsa/provider';
@@ -11,6 +11,7 @@ import { DropboxProvider, DropboxSession } from '$lib/dropbox';
 // Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
 import { GitHubRestProvider } from '$lib/git/github-rest';
 import { GitHubSession } from '$lib/git/github-session';
+import type { GitHubWorkspace, Settled } from '$lib/git/github-workspace';
 import type { IsoGitWorkspace } from '$lib/git/workspace';
 import { TabCoordinator } from '$lib/pwa/tabs';
 import { authConfig, dropboxAppKey } from '$lib/config';
@@ -30,7 +31,7 @@ class SyncState {
   message = $state('');
   conflicts = $state.raw<FileConflict[]>([]);
   invalid = $state.raw<{ path: string; message: string }[]>([]);
-  /** Git mode: uncommitted / unpushed state. */
+  /** By hand: what is not committed, and commits to push and to pull. */
   git = $state.raw<{ changed: { path: string; status: string }[]; ahead: number; behind: number } | null>(null);
 }
 export const syncState = new SyncState();
@@ -39,8 +40,14 @@ let tabs: TabCoordinator | null = null;
 let scheduler: SyncScheduler | null = null;
 let engine: VaultSyncEngine | null = null;
 let provider: SyncProvider | null = null;
-let gitWs: IsoGitWorkspace | null = null;
+/** By hand: over GitHub's API, or a clone (another host, through a proxy). */
+let gitWs: GitHubWorkspace | IsoGitWorkspace | null = null;
 let currentVault: string | null = null;
+
+/** How a journal syncs with its repository. */
+const way = (v: VaultRecord | null | undefined) => (v?.remote?.kind === 'github' ? v.remote.transport : null);
+/** One conversation with the remote at a time, across tabs. */
+const locked = <T>(vaultId: string, fn: () => Promise<T>) => tabs!.withSyncLock(vaultId, fn);
 
 async function validate(files: Record<string, string>, vault: VaultRecord) {
   if (!app.engine) return [];
@@ -60,12 +67,13 @@ async function acceptSignIn(vault: VaultRecord) {
 
 async function refreshPending() {
   const store = app.getStore();
-  // A journal kept only on this device has nowhere to upload to.
+  // A journal kept only on this device has nowhere to upload to; by hand, nothing uploads by itself.
   const v = app.vault;
-  syncState.pending = store && v && v.provider !== 'demo' && v.provider !== 'local' ? await pendingCount(store, v.id) : 0;
+  const uploads = v && v.provider !== 'demo' && v.provider !== 'local' && (!way(v) || way(v) === 'rest');
+  syncState.pending = store && uploads ? await pendingCount(store, v.id) : 0;
 }
 
-function report(r: SyncResult) {
+function report(r: Pick<SyncResult, 'conflicts' | 'invalid' | 'duplicates'>) {
   syncState.lastSync = Date.now();
   syncState.conflicts = r.conflicts;
   syncState.invalid = r.invalid;
@@ -102,7 +110,13 @@ export async function syncNow(): Promise<boolean> {
   }
   syncState.status = 'syncing';
   try {
-    const r = await tabs.withSyncLock(vault.id, () => engine!.sync(vault, provider!));
+    const r = await locked(vault.id, async () => {
+      const now = await store.getVault(vault.id);
+      if (!now || way(now) === way(vault)) return engine!.sync(vault, provider!);
+      // Another tab commits by hand now, so nothing may upload by itself here.
+      if (app.vault?.id === vault.id) app.vault = now;
+      return null;
+    });
     if (!r || app.vault?.id !== vault.id) {
       if (app.vault?.id === vault.id) syncState.status = 'idle';
       return false; // another tab is syncing this vault, or another journal was opened
@@ -152,7 +166,8 @@ export async function changeEndings(endings: string[]) {
   for (const f of await store.listFiles(id))
     if (hasEnding(f.path, left) && !belongs(f.path) && !named(f.path) && f.path !== addTarget)
       await updateFile(store, id, f.path, (cur) => (cur && !cur.dirty ? null : undefined));
-  if (gitWs) {
+  if (gitWs && !('readFiles' in gitWs)) await gitWs.adopt();
+  else if (gitWs) {
     const files = Object.entries(await gitWs.readFiles()).filter(([p]) => app.files[p] == null);
     await store.putFiles(fromClone(id, Object.fromEntries(files)));
   } else await syncNow();
@@ -182,9 +197,65 @@ function stopProvider() {
   syncState.invalid = [];
 }
 
+const attached = (v: VaultRecord) => `${v.id} ${way(v) ?? ''}`;
+
+/** Commits by hand for a repository on GitHub. */
+async function byHand(vault: VaultRecord): Promise<GitHubWorkspace> {
+  const { GitHubWorkspace } = await import('$lib/git/github-workspace');
+  return new GitHubWorkspace({
+    store: app.getStore()!,
+    vaultId: vault.id,
+    branch: vault.remote?.kind === 'github' ? vault.remote.branch : '',
+    api: onGitHub(vault),
+    validate: (files) => validate(files, vault),
+    belongs: (p) => belongsTo(app.vault?.id === vault.id ? app.vault : vault)(p),
+  });
+}
+const onGitHub = (vault: VaultRecord) => GitHubRestProvider.fromRemote(vault.remote as GitRemote, githubSession(vault.id).token);
+
+/** Bring this device and GitHub in step one last time, and leave everything after that to the person. */
+export async function beginByHand(vault: VaultRecord) {
+  const ws = await byHand(vault);
+  const engine = new VaultSyncEngine({ store: app.getStore()!, validate });
+  for (let i = 0; i < 3; i += 1) {
+    await engine.sync({ ...vault }, onGitHub(vault));
+    if (await ws.begin()) return;
+  }
+  throw new Error('Some changes are not on GitHub yet. Let them sync first, then try again.');
+}
+
+/** Change between saving every change by itself and committing by hand. */
+export async function setByHand(on: boolean) {
+  const vault = app.vault;
+  if (vault?.remote?.kind !== 'github') return;
+  scheduler?.stop();
+  try {
+    const done = await locked(vault.id, async () => {
+      if (on) await beginByHand(vault);
+      else {
+        const ws = await byHand(vault);
+        if (await ws.kept()) {
+          await ws.fetch();
+          if ((await ws.aheadBehind()).ahead) throw new Error('Push your commits first.');
+          await ws.end();
+        } else await new VaultSyncEngine({ store: app.getStore()! }).reupload(vault.id); // nobody knows what was pushed: ask where files differ
+      }
+      if (app.vault?.id !== vault.id) return false; // another journal was opened meanwhile
+      // What hledger can't read stays here until it can (Automatic checks this).
+      await app.updateVault({ remote: { ...vault.remote!, transport: on ? 'api' : 'rest' } as GitRemote, conflicted: !on && app.loadErrors.length > 0 });
+      return true;
+    });
+    if (done) toasts.show(on ? 'From now on you commit, pull and push' : 'From now on every change is saved to GitHub by itself', { tone: 'ok' });
+  } catch (e) {
+    toasts.show((e as Error).message, { tone: 'error' });
+    scheduler?.start();
+  }
+  await app.reloadFromStore();
+}
+
 async function attach(vault: VaultRecord) {
   stopProvider();
-  currentVault = vault.id;
+  currentVault = attached(vault);
   tabs?.open(vault.id);
   const store = app.getStore();
   if (!store) return;
@@ -197,8 +268,12 @@ async function attach(vault: VaultRecord) {
       provider = new FolderProvider(dir);
     } else if (vault.provider === 'dropbox') {
       provider = DropboxProvider.forVault(vault, store, { appKey: dropboxAppKey() ?? '' });
-    } else if (vault.provider === 'github' && vault.remote?.kind === 'github' && vault.remote.transport === 'rest') {
-      provider = GitHubRestProvider.fromRemote(vault.remote, githubSession(vault.id).token);
+    } else if (way(vault) === 'rest') {
+      provider = onGitHub(vault);
+    } else if (way(vault) === 'api') {
+      gitWs = await byHand(vault);
+      await refreshGit(true);
+      return;
     } else if (vault.provider === 'github') {
       const { openGitWorkspace } = await import('$lib/git/browser');
       gitWs = openGitWorkspace(vault, () => githubSession(vault.id).token(), {
@@ -225,68 +300,91 @@ async function attach(vault: VaultRecord) {
   }
 }
 
-// ------------------------------------------------------------------ git mode
+// ------------------------------------------------------------------ by hand
 
 /** Update the git status; with `fetch`, first ask the remote what is new. */
 export async function refreshGit(fetch = false) {
   if (!gitWs) return;
   const ws = gitWs;
   try {
-    if (fetch && navigator.onLine) await ws.fetch();
+    if (fetch && navigator.onLine) await locked(app.vault!.id, async () => void (await ws.fetch()));
     const [changed, ab] = await Promise.all([ws.status(), ws.aheadBehind()]);
     if (ws === gitWs) syncState.git = { changed, ...ab };
     if (!fetch || ws !== gitWs) return;
     syncState.message = '';
-    if (syncState.status === 'signin') syncState.status = 'idle';
+    if (syncState.status === 'signin' || syncState.status === 'error') syncState.status = 'idle';
   } catch (e) {
-    if (ws !== gitWs) return;
-    syncState.message = (e as Error).message;
-    if (e instanceof RemoteAuthError) syncState.status = 'signin';
+    if (ws === gitWs) gitFailed(e);
   }
 }
-export function gitWorkspace(): IsoGitWorkspace | null {
-  return gitWs;
+function gitFailed(e: unknown) {
+  const offline = !navigator.onLine && e instanceof TypeError; // how fetch fails
+  syncState.status = offline ? 'offline' : e instanceof RemoteAuthError ? 'signin' : 'error';
+  syncState.message = offline ? 'You are offline. Commits wait here until you can push them.' : (e as Error).message;
 }
 export async function gitCommit(message: string) {
   if (!gitWs || !syncState.git) return;
-  await gitWs.commit(syncState.git.changed.map((c) => c.path), message);
-  await refreshGit();
-}
-/** Conflicts settled so far; the merge completes once every file has one. */
-let settled = new Map<string, string>();
-
-export async function gitPull(resolutions?: Map<string, string>) {
-  if (!gitWs) return;
-  const ws = gitWs;
-  syncState.status = 'syncing';
   try {
-    await ws.fetch();
-    // Merging rewrites the working tree: hold saves for that moment, not for the download.
-    const { r, before, after } = await app.exclusive(async () => {
-      const before = await ws.readFiles();
-      const r = await ws.pull(resolutions, undefined, { fetched: true });
-      return { r, before, after: r.updated.length ? await ws.readFiles() : before };
-    });
-    if (!resolutions || !r.conflicts.length) settled = new Map();
-    syncState.conflicts = r.conflicts;
-    syncState.invalid = r.invalid;
-    if (r.updated.length) await app.commitFiles(after, 'pull', { allowUndo: false, skipValidation: true, base: before });
-    syncState.status = 'idle';
-    syncState.message = '';
-    if (r.conflicts.length) toasts.show('The same entry was changed in two places. Choose which to keep below.', { tone: 'error' });
+    await gitWs.commit(syncState.git.changed.map((c) => c.path), message);
   } catch (e) {
-    syncState.status = 'error';
-    syncState.message = (e as Error).message;
+    gitFailed(e);
   }
   await refreshGit();
 }
-export async function gitPush() {
-  if (!gitWs) return;
+/** Conflicts settled so far; the merge completes once every file has one. */
+let settled: Settled = new Map();
+
+export async function gitPull(resolutions?: Settled) {
+  if (!gitWs || !app.vault) return;
+  const { id } = app.vault;
+  const ws = gitWs;
   syncState.status = 'syncing';
-  const r = await gitWs.push().catch((e: Error) => ({ ok: false, message: e.message }));
-  syncState.status = r.ok ? 'idle' : 'error';
-  syncState.message = r.ok ? '' : (r.message ?? 'Push failed');
-  if (r.ok) toasts.show('Pushed to GitHub', { tone: 'ok' });
+  try {
+    await locked(id, () => ('readFiles' in ws ? pullClone(ws, resolutions) : pullHere(ws, resolutions)));
+    syncState.status = 'idle';
+    syncState.message = '';
+  } catch (e) {
+    gitFailed(e);
+  }
+  await refreshGit();
+}
+async function pullHere(ws: GitHubWorkspace, resolutions?: Settled) {
+  await ws.fetch();
+  const r = await ws.pull(resolutions);
+  if (!r.conflicts.length) settled = new Map();
+  report(r);
+  if (!r.updated.length) return;
+  await app.reloadFromStore();
+  tabs?.changed(r.updated);
+}
+async function pullClone(ws: IsoGitWorkspace, resolutions?: Settled) {
+  if (!resolutions) await ws.fetch();
+  const texts = resolutions && new Map([...resolutions].map(([path, s]) => [path, s.text]));
+  // Merging rewrites the working tree: hold saves for that moment, not for the download.
+  const { r, before, after } = await app.exclusive(async () => {
+    const before = await ws.readFiles();
+    const r = await ws.pull(texts, undefined, { fetched: true });
+    return { r, before, after: r.updated.length ? await ws.readFiles() : before };
+  });
+  if (!resolutions || !r.conflicts.length) settled = new Map();
+  report({ ...r, duplicates: [] });
+  if (r.updated.length) await app.commitFiles(after, 'pull', { allowUndo: false, skipValidation: true, base: before });
+}
+export async function gitPush() {
+  if (!gitWs || !app.vault) return;
+  const { id } = app.vault;
+  const ws = gitWs;
+  syncState.status = 'syncing';
+  try {
+    const r = await locked(id, () => ws.push());
+    if (!r?.ok) throw new Error(r?.message ?? 'Push failed');
+    syncState.status = 'idle';
+    syncState.message = '';
+    syncState.invalid = [];
+    toasts.show(way(app.vault) === 'api' ? 'Pushed to GitHub' : 'Pushed', { tone: 'ok' });
+  } catch (e) {
+    gitFailed(e);
+  }
   await refreshGit();
 }
 
@@ -304,16 +402,19 @@ export function startSync() {
 
   tabs = new TabCoordinator({
     onRole: (role) => (app.readOnly = role === 'follower'),
-    onChanged: () => void app.reloadFromStore(),
+    onChanged: () => void app.reloadFromStore().then(() => refreshGit()),
   });
-  window.addEventListener('pl:edit-here', () => tabs?.editHere());
+  window.addEventListener('pl:edit-here', () => {
+    tabs?.editHere();
+    void refreshGit();
+  });
 
   app.onSaved = async (_vault, paths) => {
     void persistStorage();
     tabs?.changed(paths);
     if (gitWs) {
       // Awaited: the next save or pull must find the working tree up to date.
-      await gitWs.writeFiles(paths.map((p) => ({ path: p, text: app.files[p] ?? null })));
+      if ('readFiles' in gitWs) await gitWs.writeFiles(paths.map((p) => ({ path: p, text: app.files[p] ?? null })));
       void refreshGit();
     } else scheduler?.saved();
     void refreshPending();
@@ -323,10 +424,10 @@ export function startSync() {
   $effect.root(() => {
     $effect(() => {
       const v = app.vault;
-      if (!v || v.id === currentVault) return;
+      if (!v || attached(v) === currentVault) return;
       if (v.provider === 'demo') {
         stopProvider();
-        currentVault = v.id;
+        currentVault = attached(v);
         tabs?.leave();
         app.readOnly = false;
         syncState.pending = 0;
@@ -346,7 +447,7 @@ export function checkResolution(conflict: FileConflict, text: string) {
 export async function resolveConflict(conflict: FileConflict, text: string) {
   if (!app.vault) return;
   if (gitWs) {
-    settled.set(conflict.path, text);
+    settled.set(conflict.path, { conflict, text });
     syncState.conflicts = syncState.conflicts.filter((c) => c.path !== conflict.path);
     if (!syncState.conflicts.length) await gitPull(settled);
     return;

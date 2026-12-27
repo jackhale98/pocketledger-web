@@ -1,9 +1,9 @@
 // Performance budget, gzip, excluding the hledger engine: all app JS, and the part that loads when the
-// app opens (the git library must stay out of it: only proxied repositories need it).
+// app opens (the git library must stay out of it: only repositories on other hosts need it).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-const BUDGET = 290 * 1024;
+const BUDGET = 300 * 1024;
 const START_BUDGET = 200 * 1024;
 const dir = 'dist/_astro';
 let total = 0;

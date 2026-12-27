@@ -16,7 +16,9 @@ Dropbox or GitHub. Implements the frozen contract
    DropboxProvider   GitHubRestProvider   (any SyncProvider)
    (api.dropboxapi)  (api.github.com)
 
- git mode (explicit commit/pull/push): IsoGitWorkspace ── isomorphic-git ── CORS proxy (worker/)
+ by hand (commit, pull, push):
+   github.com    GitHubWorkspace ── VaultStore + commits not pushed ── api.github.com
+   other hosts   IsoGitWorkspace ── isomorphic-git ── CORS proxy (worker/)
 ```
 
 ## Modules
@@ -27,7 +29,7 @@ Dropbox or GitHub. Implements the frozen contract
 | `src/lib/sync` | `VaultSyncEngine` (SyncEngine), `saveLocal`, `localTexts`, `pendingCount`, `merge3`, `syncable`, `SyncScheduler`, `nextCheckDelay` |
 | `src/lib/dropbox` | `DropboxApi`, `DropboxProvider` (SyncProvider), `DropboxSession` (tokens + refresh), `dropboxAuthorizeUrl`, `exchangeDropboxCode`, `refreshDropboxToken` |
 | `src/lib/auth` | `prepareSignIn` / `beginSignIn`, `completeSignIn`, `takeSignInResult`, PKCE helpers |
-| `src/lib/git` | `IsoGitWorkspace` (GitWorkspace), `GitHubRestProvider` (SyncProvider, no proxy), `parseRepo`, `diffLines`; browser wiring in `src/lib/git/browser.ts` (`openGitWorkspace`, `destroyGitWorkspace`) |
+| `src/lib/git` | `GitHubRestProvider` (SyncProvider, no proxy), `GitHubWorkspace` (by hand, no proxy), `IsoGitWorkspace` (GitWorkspace, by hand through a proxy), `parseRepo`, `diffLines`; browser wiring in `src/lib/git/browser.ts` (`openGitWorkspace`, `destroyGitWorkspace`) |
 | `src/lib/pwa/tabs.ts` | `TabCoordinator` (one editing tab per vault, "Edit here", per-vault sync lock) |
 | `src/lib/config.ts` | `dropboxAppKey()`, `gitProxy()`, `githubClientId()`, `authConfig()` |
 | `worker/` | Optional Cloudflare Worker: git CORS proxy + GitHub OAuth code exchange (Apache-2.0) |
@@ -58,8 +60,9 @@ a sync runs is never overwritten. Records are JSON-cloned on write, so Svelte
 Call `requestPersistence()` once a real vault exists (best effort; browsers may
 evict non-persistent storage under pressure).
 
-A git-mode vault keeps its clone in a separate LightningFS database
-`pocketledger-git-<vaultId>`.
+A vault committed by hand on github.com keeps its unpushed commits in the setting
+`git:<vaultId>`. One on another host keeps its clone in a separate LightningFS
+database, `pocketledger-git-<vaultId>`.
 
 ## Local edits and the pending-upload queue
 
@@ -291,7 +294,7 @@ made in another editor are merged with edits made here, and a stale write is
 refused. After a browser restart the browser may ask for permission again;
 until it is given, edits wait as pending uploads.
 
-### GitHub, REST mode (no proxy)
+### GitHub, automatic
 
 `GitHubRestProvider.fromRemote(vault.remote, () => token)` for
 `GitRemote.transport === 'rest'`. Uses the Contents API on
@@ -302,7 +305,28 @@ branch head commit. Every write is one commit, so the provider declares
 `maxConcurrentWrites = 1`. Requests use `cache: 'no-store'` (GitHub marks API
 responses cacheable for 60 s).
 
-### GitHub, git mode (proxy)
+### GitHub, by hand
+
+`GitHubWorkspace` (`src/lib/git/github-workspace.ts`, `GitRemote.transport === 'api'`)
+works on the same `VaultStore.files` as the automatic mode. There `text` is the working
+copy, `base` the file as last committed here, `baseRev` its git blob id and `dirty` "not
+committed". The setting `git:<vaultId>` adds the commits not pushed (message, time, new
+texts), the newest commit on GitHub that is part of this copy (`base`) and the branch as
+last seen (`remote`).
+
+* `begin()` takes over from a finished automatic sync, only if every file is exactly the
+  one on GitHub. `end()` hands back, once nothing is unpushed.
+* `commit` works offline. The commit is stored before the files are marked clean.
+* `fetch` reads the branch, its tree and how far it is ahead. No file changes.
+* `pull` compares blob ids, downloads only files that changed, merges with `merge3`
+  and writes all files at once, unless one was saved meanwhile (then it looks again).
+  Conflicts change nothing until every one is settled, and a choice counts only for the
+  two versions it was made between. An edit outlives a deletion, as in the automatic mode.
+* `push` looks at the branch first, makes blobs, trees and commits, then moves the branch
+  with `force: false`. Before that last call it stores the new commit's id. If the answer is
+  lost, the next `fetch` finds that commit in the branch and counts the push as done.
+
+### Other hosts, by hand (proxy)
 
 `openGitWorkspace(vault, () => token, { validate })` returns an
 `IsoGitWorkspace`: clone (single branch, via `GitRemote.proxy` as
@@ -313,8 +337,7 @@ changed; `pull(resolutions)` completes the merge; uncommitted edits to
 incoming files → `UncommittedChangesError`), `push()` (`{ok:false}` when the
 remote moved on), `aheadBehind()`. With `validate`, a merging pull returns
 `invalid` and `push()` refuses unpushed merge commits whose tree fails
-validation. Git mode doesn't use `VaultStore.files` or the sync engine: the
-working tree *is* the local copy.
+validation. The working tree is the local copy; `VaultStore.files` follows it.
 
 Setup: [setup-git-providers.md](setup-git-providers.md).
 

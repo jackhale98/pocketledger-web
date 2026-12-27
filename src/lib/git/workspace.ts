@@ -29,6 +29,7 @@ import {
 import type { ValidateHook } from '$lib/sync/engine';
 import { merge3 } from '$lib/sync/merge';
 import { namedByInclude } from '$lib/journal/close';
+import { UncommittedChangesError } from './errors';
 import { assertVaultPath, syncable } from '$lib/sync/paths';
 import { collectFiles } from '$lib/vault';
 import { proxyProblem, tokenAuth } from './providers';
@@ -52,13 +53,7 @@ export interface IsoGitWorkspaceOptions {
   validate?: (files: Record<string, string>) => ReturnType<ValidateHook>;
 }
 
-/** Pull refused: the remote changed files that have uncommitted edits here. */
-export class UncommittedChangesError extends Error {
-  constructor(readonly paths: string[]) {
-    super(`Commit or discard your changes to ${paths.join(', ')} before pulling.`);
-    this.name = 'UncommittedChangesError';
-  }
-}
+export { UncommittedChangesError } from './errors';
 
 export interface GitPullResult {
   /** Paths whose working-tree text changed. */

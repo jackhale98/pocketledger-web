@@ -402,9 +402,10 @@ tests cover this path.
 
 ## D-035 Bundle budget
 
-The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 290 KB in
-all (270 KB before the bank connection) and, new, 200 KB for what opening the app
-loads; `npm run size` checks both. The import page loads when it is opened.
+The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 300 KB in
+all (270 KB before the bank connection, 290 KB before D-042) and, new, 200 KB for what
+opening the app loads; `npm run size` checks both. The import page and Settings load
+when they are opened, which brought start from 199 KB to 188 KB.
 The git library (73 KB) is only for repositories reached through a proxy. It used
 to load at every start, because `$lib/git`'s index re-exports it; the app now
 imports the modules it needs directly, and start went from 255 KB to 183 KB.
@@ -570,3 +571,27 @@ counts any file missing from the working tree, since only the app removes files 
 **Consequences.** On another device, a file with an unusual ending appears once a journal
 includes it or its ending is added there. The endings are kept per device, like the main
 journal.
+
+## D-042 By hand on GitHub goes through GitHub's API
+
+**Context.** *By hand* was a real clone made by isomorphic-git, which needs a CORS proxy
+because git's own endpoints are closed to web pages. A proxy sees the token and the journal,
+so the app asks for one's own, and few people run one. But GitHub's API is open to web pages,
+and it can make the same objects: blobs, trees and commits, and move a branch.
+
+**Decision.** On github.com, *By hand* uses that API with the token alone
+(`GitHubWorkspace`, transport `'api'`). It works on the files the automatic mode keeps and
+adds the commits not pushed yet, so there is no second copy of the journal, and a connected
+journal can change between the two in Settings. The proxy stays for other hosts, and
+for journals connected through one before.
+
+Commits are made on GitHub during the push, not before. Their ids are therefore not known
+earlier, which nobody using the app notices. They carry the time of the commit, the
+person's name on GitHub and GitHub's private address for them, so the app never asks for or
+publishes an email address.
+
+**Consequences.** No history or blame in the app beyond the unpushed commits, no signing,
+one branch, no links (a journal file that is a symbolic link is refused). A push of n commits
+takes about 2n + 3 requests; if GitHub's rate limit stops it, trying again while the app is open carries on where it
+stopped. The tests run against a stand-in for the API that is backed by a real git repository
+(`tests/helpers/github-git.ts`), and git checks the result.

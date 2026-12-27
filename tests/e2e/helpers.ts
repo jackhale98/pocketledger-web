@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import type { GitHubRepo } from '../helpers/github-git';
 
 export const rows = (page: Page) => page.locator('main li button.row');
 
@@ -148,14 +149,27 @@ export class FakeGitHub {
   }
 }
 
-export async function connect(page: Page, gh: FakeGitHub) {
-  await page.route('https://api.github.com/**', (r) => gh.handle(r));
+/** A real git repository behind GitHub's API, for commits, pulls and pushes. */
+export async function serve(page: Page, repo: GitHubRepo) {
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+  await page.route('https://api.github.com/**', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const r = repo.handle(req.method(), new URL(req.url()), JSON.parse(req.postData() ?? 'null'), req.headers());
+    return route.fulfill({ status: r.status, headers, contentType: 'application/json', body: r.text ?? JSON.stringify(r.body) });
+  });
+}
+
+export async function connect(page: Page, gh: FakeGitHub | GitHubRepo, byHand = false) {
+  if (gh instanceof FakeGitHub) await page.route('https://api.github.com/**', (r) => gh.handle(r));
+  else await serve(page, gh);
   await openDemo(page);
   await go(page, 'settings?connect=github');
   const d = page.getByRole('dialog', { name: 'Connect GitHub' });
   await d.getByRole('button', { name: 'Use an access token instead' }).click();
   await d.getByLabel('Repository').fill('someone/finances');
   await d.getByLabel('Personal access token').fill('not-a-real-token');
+  if (byHand) await d.getByRole('radio', { name: /By hand/ }).check();
   await d.getByRole('button', { name: 'Connect' }).click();
 }
 export async function connected(page: Page, files: Record<string, string>, entries: number) {

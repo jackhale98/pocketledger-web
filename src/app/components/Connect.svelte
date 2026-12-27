@@ -2,7 +2,7 @@
   // Connect a journal stored in Dropbox or GitHub. Creates the vault, downloads its
   // files (first sync / clone), picks the root journal, and opens it.
   import { tick, untrack } from 'svelte';
-  import type { VaultRecord } from '$lib/contracts/storage';
+  import type { GitRemote, VaultRecord } from '$lib/contracts/storage';
   import { takeSignInResult, type OAuthTokens } from '$lib/auth';
   import { dropboxAppKey, githubApp, gitProxy } from '$lib/config';
   import { RemoteAuthError } from '$lib/contracts/storage';
@@ -17,7 +17,7 @@
   import { newJournalTemplate } from '../lib/template';
   import { app } from '../state/app.svelte';
   import { router } from '../state/router.svelte';
-  import { fromClone, githubSession } from '../state/sync.svelte';
+  import { beginByHand, fromClone, githubSession } from '../state/sync.svelte';
   import { toasts } from '../state/toast.svelte';
   import { findMain } from './MainFile.svelte';
   import Sheet from './Sheet.svelte';
@@ -33,7 +33,9 @@
   let repo = $state('');
   let branch = $state('main');
   let tokenText = $state('');
-  let transport = $state<'rest' | 'git'>('rest');
+  let byHand = $state(false);
+  /** Only GitHub lets a web page commit and push without a proxy. */
+  const elsewhere = $derived(byHand && ![undefined, 'github.com'].includes(parseRepo(repo)?.host));
   let proxy = $state(gitProxy());
   let author = $state('PocketLedger');
   let email = $state('pocketledger@users.noreply.github.com');
@@ -70,8 +72,8 @@
     await app.deleteVault(rec.id).catch(() => {});
   }
 
-  /** `load`: bring the files that belong to `rec` here. `names`: what else there is. */
-  async function finalize(rec: VaultRecord, load: (rec: VaultRecord) => Promise<unknown>, names: () => Promise<string[]>, create = false) {
+  /** `load`: bring the files that belong to `rec` here. `names`: what else there is. `last`: before it opens. */
+  async function finalize(rec: VaultRecord, load: (rec: VaultRecord) => Promise<unknown>, names: () => Promise<string[]>, create = false, last?: (rec: VaultRecord) => Promise<VaultRecord>) {
     const read = async (main = rec.rootFile) => {
       await load({ ...rec, rootFile: main });
       return localTexts(store(), rec.id);
@@ -86,7 +88,9 @@
       empty = true;
       throw new Error('No journal was found there. Check the address and the branch or folder, or start a new journal in that place.');
     }
-    await store().putVault({ ...rec, rootFile: root });
+    rec = { ...rec, rootFile: root };
+    if (last) rec = await last(rec);
+    await store().putVault(rec);
     await app.refreshVaults();
     await app.openVault(rec.id);
     toasts.show(`Connected “${rec.name}” (${Object.keys(files).length} file${Object.keys(files).length === 1 ? '' : 's'})`, { tone: 'ok' });
@@ -164,7 +168,7 @@
   let doubt = $state.raw<{ place: string; slug: string; is: 'public' | 'unknown' } | null>(null);
   /** The place the person wants all the same. */
   let accepted = '';
-  async function doubtful(place: string, url: string, how: 'rest' | 'git', token: string): Promise<boolean> {
+  async function doubtful(place: string, url: string, how: GitRemote['transport'], token: string): Promise<boolean> {
     if (place === accepted) return false;
     const at = parseRepo(url);
     const slug = at ? `${at.owner}/${at.repo}` : place;
@@ -238,11 +242,11 @@
     let made: VaultRecord | null = null;
     const chosen = held ? picked : null;
     const place = chosen?.slug ?? repo.trim();
-    const how = chosen ? 'rest' : transport;
     try {
       const at = parseRepo(place);
       if (!at) throw new Error(`“${place}” is not the address of a repository. It looks like https://github.com/you/finances.`);
       const url = at.url;
+      const how = chosen || !byHand ? 'rest' : at.host === 'github.com' ? 'api' : 'git';
       const problem = how === 'git' ? proxyProblem(proxy) : null;
       if (problem) throw new Error(problem);
       if (await doubtful(place, url, how, chosen && held ? held.accessToken : tokenText.trim())) return;
@@ -259,7 +263,7 @@
           branch: chosen?.branch ?? (branch.trim() || 'main'),
           proxy: how === 'git' ? proxy.trim() : '',
           author: { name: author.trim(), email: email.trim() },
-          transport: how,
+          transport: how === 'git' ? 'git' : 'rest',
         },
       };
       await store().putVault(rec);
@@ -267,10 +271,15 @@
       const session = githubSession(rec.id);
       if (chosen && held) await session.save(held);
       else await session.savePersonalToken(tokenText.trim());
-      if (how === 'rest') {
+      if (how !== 'git') {
         const engine = new VaultSyncEngine({ store: store() });
         const provider = GitHubRestProvider.fromRemote(rec.remote as never, session.token);
-        await finalize(rec, (r) => engine.sync(r, provider), async () => (await provider.list()).map((f) => f.path), create);
+        // By hand starts from the same download.
+        const last = async (r: VaultRecord): Promise<VaultRecord> => {
+          await beginByHand(r);
+          return { ...r, remote: { ...(r.remote as GitRemote), transport: how } };
+        };
+        await finalize(rec, (r) => engine.sync(r, provider), async () => (await provider.list()).map((f) => f.path), create, how === 'api' ? last : undefined);
       } else {
         const { openGitWorkspace } = await import('$lib/git/browser');
         let now = rec;
@@ -356,12 +365,12 @@
       <p class="muted small">A fine-grained token with <strong>Contents: read and write</strong> on this repository. It is stored only in this browser.</p>
       <fieldset class="field">
         <legend class="label">How to sync</legend>
-        <label class="radio"><input type="radio" bind:group={transport} value="rest" /> <span><strong>Automatic</strong>. Every change is saved to GitHub as a commit by itself.</span></label>
-        <label class="radio"><input type="radio" bind:group={transport} value="git" /> <span><strong>By hand</strong>. A real clone: you commit, pull and push. Needs a proxy you run.</span></label>
+        <label class="radio"><input type="radio" bind:group={byHand} value={false} /> <span><strong>Automatic</strong>. Every change is saved to GitHub as a commit by itself.</span></label>
+        <label class="radio"><input type="radio" bind:group={byHand} value={true} /> <span><strong>By hand</strong>. You commit, pull and push.</span></label>
       </fieldset>
-      {#if transport === 'git'}
+      {#if elsewhere}
         <label class="field"><span>CORS proxy</span><input class="input mono" bind:value={proxy} placeholder="https://" /></label>
-        <p class="muted small">It sees your token and your journal, so use only one that is yours.</p>
+        <p class="muted small">Only GitHub can be reached without one. It sees your token and your journal, so use only one that is yours.</p>
         {#if !gitProxy()}<p class="warn small">This site has none. Deploy the worker in <code>worker/</code> and enter its address. The site must allow it too (PUBLIC_CSP_CONNECT_EXTRA).</p>{/if}
         <div class="two">
           <label class="field"><span>Commit author</span><input class="input" bind:value={author} /></label>

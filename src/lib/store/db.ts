@@ -22,7 +22,7 @@ const SECRETS = 'secrets';
 export const vaultSecretKey = (vaultId: string, name: string) => `vault:${vaultId}:${name}`;
 
 /** Settings that belong to one vault (`<name>:<vaultId>`), deleted with it. */
-export const VAULT_SETTINGS = ['removed', 'sync:revision', 'fsa'];
+export const VAULT_SETTINGS = ['removed', 'sync:revision', 'fsa', 'git'];
 
 export interface IdbStoreOptions {
   name?: string;

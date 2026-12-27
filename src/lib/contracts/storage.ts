@@ -55,8 +55,8 @@ export interface GitRemote {
   /** CORS proxy base URL (isomorphic-git `corsProxy`). */
   proxy: string;
   author: { name: string; email: string };
-  /** 'git' = isomorphic-git; 'rest' = GitHub Contents API (no proxy). */
-  transport: 'git' | 'rest';
+  /** 'rest': every change by itself, 'api': by hand, both over GitHub's API. 'git': isomorphic-git through a proxy (other hosts). */
+  transport: 'rest' | 'api' | 'git';
 }
 
 /** One file as stored locally. */

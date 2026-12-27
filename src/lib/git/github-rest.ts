@@ -136,11 +136,23 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
 
   async #fail(res: Response): Promise<never> {
     const message = await this.#message(res);
-    if (res.status === 403)
+    // Too many requests in a short time also answers 403; the token is fine then.
+    if (res.status === 403 && !/rate limit/i.test(message))
       throw new RemoteAuthError(
         `GitHub says no: ${message || 'forbidden'}. Reading and writing files in ${this.#o.owner}/${this.#o.repo} has to be allowed.`,
       );
     throw new RemoteError(res.status, message, 'GitHub');
+  }
+
+  /** One call about this repository, for what is not reading or writing a single file. Refusals are thrown. */
+  async request<T>(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<T> {
+    const res = await this.#call(`${this.#repo}/${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return res.ok ? ((await res.json()) as T) : this.#fail(res);
+  }
+  /** Whose token this is. */
+  async user(): Promise<{ id: number; login: string; name: string | null }> {
+    const res = await this.#call(`${this.#api}/user`);
+    return res.ok ? res.json() : this.#fail(res);
   }
 
   /** Every blob on the branch (the engine filters to journal files). */
@@ -160,7 +172,7 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
       truncated?: boolean;
     };
     if (body.truncated)
-      throw new RemoteError(200, 'repository too large for REST mode; use git mode', 'GitHub');
+      throw new RemoteError(200, 'this repository has too many files', 'GitHub');
     return body.tree
       .filter((e) => e.type === 'blob')
       .map((e) => ({ path: e.path, rev: e.sha }))
@@ -188,10 +200,11 @@ export class GitHubRestProvider implements SyncProvider, ProviderHints {
     if (body.encoding === 'base64' && body.content !== undefined)
       return { text: decodeBase64(body.content), rev: body.sha };
     // Files over 1 MB come without content: fetch the blob itself.
-    return { text: await this.#blob(body.sha), rev: body.sha };
+    return { text: await this.blob(body.sha), rev: body.sha };
   }
 
-  async #blob(sha: string): Promise<string> {
+  /** A file's text by its git id. */
+  async blob(sha: string): Promise<string> {
     const res = await this.#call(`${this.#repo}/git/blobs/${sha}`);
     if (!res.ok) return this.#fail(res);
     const body = (await res.json()) as { content: string; encoding: string };
