@@ -6,8 +6,8 @@
   "scope": "./",
   "id": "./app/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#f0f2ee",
+  "theme_color": "#17335f",
   "categories": ["finance", "productivity"],
   "icons": [
     { "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },

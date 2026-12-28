@@ -214,6 +214,7 @@ export class HledgerEngine implements Engine {
       type,
       declared: declared.has(name),
       used: used.has(name) || [...used].some((u) => u.startsWith(name + ':')),
+      posted: used.has(name),
     }));
   }
 

@@ -296,7 +296,7 @@
           <ul>
             {#each g.list as l (l.name)}
               <li><a class="acct" href={to(l.name)}>
-                <span class="desc">{app.short(l.name)}<small class="muted">{#if started[l.name]}<mark>Started</mark> {/if}{[l.todo ? `${l.todo} to check` : '', l.checked ? `balance checked ${shortDate(l.checked)}` : ''].filter(Boolean).join(', ')}</small></span>
+                <span class="desc"><span class="nm">{app.short(l.name)}</span><small class="muted">{#if started[l.name]}<mark>Started</mark> {/if}{[l.todo ? `${l.todo} to check` : '', l.checked ? `balance checked ${shortDate(l.checked)}` : ''].filter(Boolean).join(', ')}</small></span>
                 <span class="num"><Money value={l.balance} /></span>
                 <Icon name="chevron-right" size={18} />
               </a></li>
@@ -380,7 +380,7 @@
 <style>
   .intro { padding: 4px 0 14px; }
   section + section { margin-top: 24px; }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   .acct { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 10px 0; text-decoration: none; min-height: 58px; }
   .acct:hover { background: var(--surface-2); }
   .acct > :global(svg) { color: var(--text-3); margin-right: -4px; }
@@ -392,7 +392,7 @@
   .sign { width: 40px; flex: none; border: 1px solid var(--border-strong); border-radius: var(--radius); background: none; font-weight: 600; }
   .comm { width: auto; flex: none; }
   .sm { font-size: var(--fs-s); }
-  .tools { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 10px 0 8px; border-top: 1.5px solid var(--rule); }
+  .tools { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 10px 0 8px; border-top: 1px solid var(--border-2); }
   .tools h2 { flex: 1 1 auto; font-size: var(--fs); }
   .search { width: auto; flex: 0 1 10rem; --h: 38px; padding-inline: 10px; }
   .tools + .sm { padding-bottom: 12px; }
@@ -406,7 +406,7 @@
   /* Always in reach: how far off it is, and the button. */
   .finish {
     position: sticky; z-index: 5; bottom: calc(var(--nav-h) + var(--safe-b)); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 14px;
-    margin: 0 calc(-1 * var(--gutter)); padding: 10px var(--gutter); background: var(--bg); border-top: 1.5px solid var(--rule);
+    margin: 0 calc(-1 * var(--gutter)); padding: 10px var(--gutter); background: var(--bg); border-top: 1px solid var(--border-2);
   }
   .wide { flex: 1 1 100%; }
   .status { display: grid; }

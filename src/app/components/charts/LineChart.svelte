@@ -6,13 +6,14 @@
   let {
     labels,
     values,
-    color = 'var(--text)',
+    color = 'var(--line)',
     format = (v: number) => v.toFixed(2),
     prefix = '',
     height = 200,
     title,
     name = 'Value',
     compare,
+    area = false,
   }: {
     labels: string[];
     values: number[];
@@ -24,6 +25,8 @@
     /** Name of the main series (legend, table header) when there is a comparison line. */
     name?: string;
     compare?: { name: string; values: number[]; color?: string };
+    /** Fill below the line. */
+    area?: boolean;
   } = $props();
   const color2 = $derived(compare?.color ?? 'var(--border-strong)');
 
@@ -91,6 +94,7 @@
         {#each labels as l, i (l + i)}
           {#if i % labelEvery === 0}<text x={x(i)} y={height - 8} text-anchor={x(i) > width - 26 ? 'end' : 'middle'} dx={x(i) > width - 26 ? 12 : 0} class="tick">{l}</text>{/if}
         {/each}
+        {#if area && values.length > 1}<path d="{line}L{x(values.length - 1).toFixed(1)},{(pad.t + ih).toFixed(1)}L{x(0).toFixed(1)},{(pad.t + ih).toFixed(1)}z" fill="var(--area)" />{/if}
         {#if compare}<path d={line2} fill="none" stroke={color2} stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round" />{/if}
         <path d={line} fill="none" stroke={color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
         {#if ends && compare}
@@ -98,7 +102,7 @@
           <text x={x(compare.values.length - 1)} y={ends.b} text-anchor="end" class="end">{compare.name}</text>
         {/if}
         {#if values.length}
-          <circle cx={x(values.length - 1)} cy={y(values[values.length - 1]!)} r="4" fill={color} stroke="var(--surface)" stroke-width="2" />
+          <circle cx={x(values.length - 1)} cy={y(values[values.length - 1]!)} r="5" fill="var(--hi)" stroke={color} stroke-width="1.5" />
         {/if}
         {#if hover !== null}
           <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + ih} class="cross" />
@@ -136,7 +140,7 @@
   .link { margin-left: auto; font-size: var(--fs-xs); min-height: 32px; }
   .tip {
     position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; background: var(--surface);
-    border: 1.5px solid var(--rule); padding: 6px 10px;
+    border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 6px 10px;
     font-size: var(--fs-xs); display: grid; gap: 2px; text-align: center; z-index: 2;
   }
   .tip .num { font-weight: 600; }

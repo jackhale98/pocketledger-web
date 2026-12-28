@@ -138,14 +138,14 @@
 <style>
   .pform { display: grid; gap: 14px; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 12px; }
-  table { width: 100%; max-width: 34rem; border-collapse: collapse; border-top: 1.5px solid var(--rule); }
+  table { width: 100%; max-width: 34rem; border-collapse: collapse; border-top: 1px solid var(--border-2); }
   th, td { padding: 5px 0 5px 14px; border-bottom: 1px solid var(--border); text-align: right; }
   th { text-align: left; padding-left: 0; font-weight: 400; }
   td small { display: block; font-size: var(--fs-xs); }
   .ch { width: 5rem; }
   .add { padding: 14px 0 22px; }
   section { min-width: 0; }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   .small { font-size: var(--fs-xs); margin-top: 6px; }
   .empty { display: grid; gap: 8px; max-width: 40rem; padding-top: 8px; }
 </style>

@@ -16,9 +16,9 @@
 <style>
   .book { min-width: 0; }
   select {
-    --arrow: linear-gradient(45deg, transparent 50%, currentColor 50%) right 6px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 0 center / 6px 6px no-repeat;
-    appearance: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; min-height: 40px; padding: 0 18px 0 2px; field-sizing: content; background: var(--arrow); color: var(--text-3); font-size: var(--fs-s); font-weight: 600; max-width: 100%; cursor: pointer;
+    appearance: none; border: 1px solid var(--border-2); border-radius: var(--radius); min-height: 38px; padding: 0 30px 0 12px; field-sizing: content; color: var(--text); font-size: var(--fs-s); font-weight: 600; max-width: 100%; cursor: pointer;
+    background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 17px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 11px center / 6px 6px no-repeat, var(--surface);
   }
-  .on select { color: var(--text); background: var(--arrow), linear-gradient(var(--hi), var(--hi)) 0 calc(50% + 0.45em) / calc(100% - 16px) 0.5em no-repeat; }
-  option { background: var(--bg); color: var(--text); }
+  .on select { background-color: var(--hi); border-color: var(--hi); color: var(--hi-text); }
+  option { background: var(--surface); color: var(--text); }
 </style>

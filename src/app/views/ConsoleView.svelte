@@ -39,7 +39,7 @@
 {/each}
 
 <style>
-  .cons { display: flex; align-items: center; gap: 10px; border-top: 1.5px solid var(--rule); border-bottom: 1px solid var(--border); padding: 6px 0; }
+  .cons { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border-2); border-bottom: 1px solid var(--border); padding: 6px 0; }
   .cons label { font-weight: 600; }
   input { flex: 1; min-width: 0; border: 0; background: none; height: 40px; font-size: var(--fs); }
   .ex { display: flex; gap: 2px 18px; flex-wrap: wrap; margin: 8px 0; }

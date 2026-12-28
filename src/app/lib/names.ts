@@ -18,6 +18,8 @@ export function shortNames(accounts: string[]): Map<string, string> {
   return out;
 }
 
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 /** "Fiber Net | Internet" → payee and note, as hledger splits a description. */
 export function splitDescription(d: string): { payee: string; note: string } {
   const i = d.indexOf('|');
@@ -35,3 +37,9 @@ export const subline = (note: string, ...where: string[]): string => {
   const said = new Set(parts.flatMap((p) => p.toLowerCase().split(', ')));
   return [note && !said.has(note.toLowerCase()) ? note : '', ...parts].filter(Boolean).join(', ');
 };
+
+/** `subline` as a line of its own: an account that comes first gets a capital, a person's own words stay as they are. */
+export function aboutLine(note: string, where: string): string {
+  const line = subline(note, where);
+  return note && line.startsWith(note) ? line : capital(line);
+}

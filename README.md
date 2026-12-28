@@ -9,7 +9,12 @@ GitHub, or a folder on disk.
 
 ## What it does
 
-- **Transactions** — search (plain text or raw hledger queries like
+- **Home** — net worth, what is left to spend this month, where it went and the
+  newest entries.
+- **Adding an entry** — how much, who, what for, paid with: the categories and accounts
+  you use most are one tap, the rest are in a searchable list, and the journal text it
+  will write is shown before you add it. All of hledger's fields are one tap further.
+- **Transactions** — by day, with search (plain text or raw hledger queries like
   `acct:food amt:>20`), date and status filters, add / edit / duplicate /
   delete with account & payee autocomplete, a live balance check and the
   inferred amount for a blank posting; edit any transaction as text with live

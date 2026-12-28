@@ -1,7 +1,7 @@
 // Signing in with GitHub, against a pretend github.com, sign-in helper and API.
 // Needs a build made with `npm run build:test`.
 import { expect, test, type Page } from '@playwright/test';
-import { add, FakeGitHub, fits, go, noAxeViolations, openDemo, rows, sync } from './helpers';
+import { add, FakeGitHub, fits, go, noAxeViolations, openDemo, recent, rows, sync } from './helpers';
 
 // WebKit sends a page's requests on through its service worker, past page.route and out to the real network.
 test.use({ serviceWorkers: 'block' });
@@ -164,5 +164,5 @@ test('turning the sign-in down on GitHub says so and changes nothing', async ({ 
   await dialog(page).getByRole('button', { name: 'Sign in with GitHub' }).click();
   await expect(page.getByText('Sign-in failed: The user said no')).toBeVisible();
   await page.getByRole('link', { name: 'Back to PocketLedger' }).click();
-  await expect(rows(page).first()).toBeVisible();
+  await expect(recent(page).first()).toBeVisible();
 });

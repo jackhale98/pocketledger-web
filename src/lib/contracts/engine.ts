@@ -231,7 +231,10 @@ export interface AccountInfo {
   name: string;
   type: AccountType | null;
   declared: boolean;
+  /** Entries use it, or an account below it. */
   used: boolean;
+  /** Entries use this very account. */
+  posted: boolean;
 }
 
 export interface CommodityInfo {

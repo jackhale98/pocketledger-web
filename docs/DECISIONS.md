@@ -332,6 +332,8 @@ from the rules are kept.
 
 ## D-032 Look: a ledger, not a dashboard
 
+*Replaced by D-044, except for the typeface, the figures and the highlighter.*
+
 IBM Plex Sans with aligned figures, ruled rows instead of cards, black on white (or
 the reverse) with one highlighter yellow for "look here", green and red only for
 money in and trouble. Accounts show the shortest name that is unique; the full name
@@ -402,10 +404,10 @@ tests cover this path.
 
 ## D-035 Bundle budget
 
-The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 310 KB in
-all (270 KB before the bank connection, 290 KB before D-042, 300 KB before D-043) and, new, 200 KB for what
-opening the app loads; `npm run size` checks both. The import page and Settings load
-when they are opened, which brought start from 199 KB to 188 KB.
+The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 340 KB in
+all (270 KB before the bank connection, 290 KB before D-042, 300 KB before D-043, 310 KB before D-044) and, new,
+200 KB for what opening the app loads; `npm run size` checks both. Every page outside the phone's bar loads
+when it is opened, which brought start from 199 KB to 163 KB.
 The git library (73 KB) is only for repositories reached through a proxy. It used
 to load at every start, because `$lib/git`'s index re-exports it; the app now
 imports the modules it needs directly, and start went from 255 KB to 183 KB.
@@ -620,3 +622,38 @@ line endings count only when nothing else changed. *Hide amounts* blurs lines wi
 **Not included.** Committing some files and not others, undoing a change from here, and the
 history of what is already pushed. Through a proxy (other hosts), only files not committed
 have a diff.
+
+## D-044 Look: Home, panels, symbols and a simple form
+
+**Context.** D-032 was tidy but plain: every page was a list of lines, black on white, and the
+app opened on one of them. Nothing said at a glance how things stood, and adding coffee took
+the same form as a mortgage payment.
+
+**Decision.**
+
+- **Home** comes first: net worth, what is left to spend this month, where it went, and the
+  newest entries. Each figure is asked of hledger the way Reports and Budget ask, so they agree
+  (a test compares them). The phone's bar is Home, Transactions, add, Budget, Accounts; Reports
+  is reached from Home and *More*.
+- **Colour.** Ink blue for the frame and for what is chosen, white panels on warm grey, and the
+  highlighter from D-032 for "you are here" and "look here". Green is money in, red is trouble.
+  Dark mode has its own values. All text passes WCAG AA in both.
+- **Transactions** are grouped by day, with what came in and went out per month. From 1180 px an
+  entry, or the form, opens beside the list, which stays in use.
+- **Symbols.** An account shows a picture only when the last part of its name *is* one of the
+  words in `src/app/lib/symbols.ts` ("groceries", "rent"). Anything else shows its first letter.
+  Nothing is inferred from part of a word, from a payee or from amounts. A person can change or
+  remove any of them; that is a setting of the device and never written into the journal.
+- **Names** are the account's own text: the last part with a capital, and the part before it when
+  two would look the same ("Travel, cards"). Groups in the lists are the part before the last.
+  hledger's account types say what is a category and what holds money. What is saved is the
+  account exactly as it is in the journal.
+- **The simple form** asks for an amount, who, what for and paid with, as spent, received or moved.
+  It shows the seven categories and three accounts used most; the rest are in a searchable list
+  with full names and balances. It fills in the same two lines as the full form and shows the text
+  it will add. Anything it has no field for (splits, prices, checks, codes, marks on one line)
+  opens in the full form, and so does every edit.
+
+**Consequences.** The simple form never drops anything: `quickOrder` returns nothing for an
+entry it can't show whole. Unfinished work is kept per entry (five at most), since opening another entry
+beside the list no longer blocks the page.

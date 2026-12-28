@@ -114,7 +114,7 @@
   .legend .link { margin-left: auto; }
   .tip {
     position: absolute; top: 4px; transform: translateX(-50%); pointer-events: none; min-width: 160px;
-    background: var(--surface); border: 1.5px solid var(--rule);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
     padding: 8px 10px; font-size: var(--fs-xs); display: grid; gap: 3px; z-index: 2;
   }
   .tip div { display: flex; align-items: center; gap: 6px; color: var(--text-2); }

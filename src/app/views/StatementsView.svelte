@@ -116,7 +116,7 @@
             <tr class="sec"><th scope="rowgroup" class="acct" colspan={multi ? report.columns.length + (shownKind !== 'bs' ? 2 : 1) : 2}>{s.title}</th></tr>
             {#each s.report.rows as r (r.account)}
               <tr>
-                <th scope="row" class="acct"><a href={href('account', r.account)} title={r.account}>{app.short(r.account)}</a></th>
+                <th scope="row" class="acct nm"><a href={href('account', r.account)} title={r.account}>{app.short(r.account)}</a></th>
                 {#if multi}
                   {#each r.amounts as a, i (i)}<td><Money value={a} zero="–" /></td>{/each}
                   {#if shownKind !== 'bs'}<td class="strong"><Money value={r.total} zero="–" /></td>{/if}
@@ -152,11 +152,11 @@
 {/if}
 
 <style>
-  .kinds, .controls { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; }
+  .kinds, .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
   .controls { padding-bottom: 8px; }
   .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; align-items: end; padding: 4px 0 14px; max-width: 44rem; }
   .stmt { max-width: 100%; }
-  .stmt header { padding: 10px 0; border-bottom: 1.5px solid var(--rule); font-size: var(--fs-s); }
+  .stmt header { padding: 10px 0; border-bottom: 1px solid var(--border-2); font-size: var(--fs-s); }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: 8px 0; text-align: right; font-weight: 400; vertical-align: top; }
@@ -167,10 +167,10 @@
   .acct a { text-decoration: none; }
   .acct a:hover { text-decoration: underline; }
   .none { text-align: left; }
-  .sec th { font-weight: 600; padding-top: 20px; border-bottom: 1px solid var(--rule); }
+  .sec th { font-weight: 600; padding-top: 20px; border-bottom: 1px solid var(--border-2); }
   .subtotal th, .subtotal td, .strong { font-weight: 600; }
   tbody .subtotal { border-bottom: 0; }
-  .net th, .net td { font-weight: 600; font-size: var(--fs-l); border-top: 1px solid var(--rule); border-bottom: 3px double var(--rule); padding-block: 10px; }
+  .net th, .net td { font-weight: 600; font-size: var(--fs-l); border-top: 1px solid var(--border-2); border-bottom: 3px double var(--border-strong); padding-block: 10px; }
   .note { font-size: var(--fs-xs); padding-top: 10px; }
   .acts { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 18px; }
   @media (min-width: 960px) { .stmt:not(:has(thead)) { max-width: 40rem; } }

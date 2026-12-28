@@ -12,11 +12,15 @@
   import { app, SaveError } from '../state/app.svelte';
   import { editor } from '../state/editor.svelte';
   import { toasts } from '../state/toast.svelte';
-  import { balanceOf, journalAmount, parseAmountInput, todayISO, toJournalNumber } from '../lib/amounts';
+  import { balanceOf, journalAmount, parseAmountInput, todayISO, toJournalNumber, withTypedZeros } from '../lib/amounts';
   import Sheet from './Sheet.svelte';
   import Icon from './Icon.svelte';
   import Autocomplete from './Autocomplete.svelte';
   import ErrorPanel from './ErrorPanel.svelte';
+  import QuickForm, { type Mine } from './QuickForm.svelte';
+  import { byUse, quickOrder, type Kind } from '../lib/quick';
+  import { dayMonth } from '../lib/periods';
+  import { narrowed } from '../lib/text';
 
   interface Row {
     key: number;
@@ -67,6 +71,14 @@
   /** This form was restored from an entry that wasn't finished last time. */
   let restored = $state(false);
   let modeNote = $state('');
+  /** The simple form: one amount, from one account to another. Its rows are [where it went, where it came from]. */
+  let quick = $state(false);
+  let kind = $state<Kind>('spent');
+  const NOTHING: Mine = { kind: false, amount: false, to: false, from: false };
+  let mine = $state<Mine>({ ...NOTHING });
+  let noteOpen = $state(false);
+  /** Where the last fill-in came from, and its lines when the simple form can't show them. */
+  let like = $state<{ date: string; split: PostingDraft[] | null } | null>(null);
   /** The form and text as opened: anything different is unfinished work. */
   let pristine = '';
   /** The form as it was when the text was last made from it (or it from the text). */
@@ -122,8 +134,47 @@
     showMore = !!(code || otherNote() || date2);
   }
 
-  // Initialise each time the sheet opens.
-  $effect(() => {
+  /** What this is in the simple form, or null when it holds something that form has no field for. */
+  function simple() {
+    const odd = (r: Row) => !!(r.note.trim() || r.price.trim()) || Object.entries(r.keep).some(([k, v]) => v && !(k === 'type' && v === 'regular'));
+    const used = rows.filter((r) => r.account.trim() || r.amount.trim() || odd(r));
+    if (isEdit || code || date2 || used.length > 2 || used.some(odd)) return null;
+    const quantity = (r: Row) => {
+      const p = parseAmountInput(r.amount, styleOf(r.commodity || defaultCommodity).decimalMark);
+      return p.quantity == null ? null : Number(p.quantity);
+    };
+    return quickOrder(used[0] ?? blank(), used[1] ?? blank(), app.isMoney, quantity);
+  }
+  function toSimple(): boolean {
+    const q = simple();
+    if (!q) return false;
+    rows = [{ ...q.to, amount: q.amount, commodity: q.commodity }, { ...q.from, amount: '', commodity: '' }];
+    kind = q.kind;
+    mine = { kind: rows.some((r) => !!r.account), amount: !!q.amount, to: !!q.to.account, from: !!q.from.account };
+    noteOpen = !!otherNote();
+    return (quick = true);
+  }
+  const canSimplify = $derived(!quick && !raw && !isEdit && !!simple());
+  /** Several lines: the total stays where it was paid from (or into), and one of the parts may be left blank. */
+  function split() {
+    const total = { ...rows[kind === 'received' ? 0 : 1]!, amount: '' };
+    const part = { ...rows[kind === 'received' ? 1 : 0]!, amount: '' };
+    const q = parsed[0]?.quantity;
+    if (q) {
+      total.amount = kind === 'received' ? rows[0]!.amount : `-${toJournalNumber(q, styleOf(parsed[0]!.commodity))}`;
+      total.commodity = parsed[0]!.commodity === defaultCommodity ? '' : parsed[0]!.commodity;
+    }
+    part.commodity = total.commodity;
+    rows = [part, { ...blank(), commodity: total.commodity }, total];
+    allFields();
+  }
+  function allFields() {
+    quick = false;
+    like = null;
+  }
+
+  // Initialise each time the sheet opens, before it is drawn (the first field takes the focus).
+  $effect.pre(() => {
     if (!editor.open) return;
     void editor.txn;
     void editor.initial;
@@ -137,6 +188,10 @@
     autofilled = false;
     restored = false;
     targetTouched = false;
+    quick = false;
+    like = null;
+    mine = { ...NOTHING };
+    noteOpen = false;
     raw = editor.rawMode;
     applyDraft({ date: todayISO(), description: '', postings: [] });
     let d: TxnDraft | null = editor.initial;
@@ -155,21 +210,34 @@
     if (!editor.txn && splitTag && app.book.startsWith('=') && getTag(comment, splitTag) === null) comment = setTag(comment, splitTag, app.book.slice(1));
     if (d && !editor.txn) rawText = asText();
     while (rows.length < 2) rows.push(blank());
+    if (!raw && toSimple() && !d) {
+      // Paid with what is used most, until something else is chosen.
+      const usual = byUse(app.txns, app.accounts.filter((a) => a.posted && app.isMoney(a.name)).map((a) => a.name))[0];
+      if (usual) rows[1]!.account = usual;
+      kind = 'spent';
+      mine = { ...NOTHING };
+    }
     inStep = pristine = JSON.stringify(formNow());
+    untouched = editor.initial || isEdit ? '' : linesNow();
     pristineText = rawText;
     // Pick up where an unfinished entry was left.
-    const kept = editor.initial ? null : editor.keptDraft<Form>();
-    if (kept && kept.of === sourceNow()) {
+    const kept = editor.initial ? null : editor.keptDraft<Form>(sourceNow());
+    if (kept) {
       ({ date, date2, status, description, code, comment, targetFile, targetTouched } = kept.form);
       rows = kept.form.rows.map((r) => ({ ...r, key: key++, showNote: !!r.note, showPrice: !!r.price }));
       showMore = !!(code || otherNote() || date2);
       rawText = kept.rawText;
       raw = kept.raw;
+      quick = false;
+      if (kept.quick && !raw) toSimple();
       inStep = raw ? JSON.stringify(formNow()) : '';
       restored = true;
     }
   }
   let pristineText = '';
+  /** The lines the form started with: only these may be filled in over. */
+  let untouched = '';
+  const linesNow = () => JSON.stringify(rows.map((r) => [r.account, r.amount, r.commodity, r.note]));
   const sourceNow = () => (editor.txn ? (app.sourceText(editor.txn, editor.files) ?? '') : '');
   const dirty = $derived(JSON.stringify(formNow()) !== pristine || (raw && rawText !== pristineText));
 
@@ -177,16 +245,18 @@
   // discarding the page must not lose it.
   $effect(() => {
     if (!editor.open) return;
-    const d = { of: sourceNow(), raw, rawText, form: formNow() };
-    if (dirty) editor.keepDraft(d);
-    else if (untrack(() => restored)) editor.keepDraft(null);
+    const d = { of: sourceNow(), raw, rawText, form: formNow(), quick };
+    if (dirty) editor.keepDraft(d.of, d);
+    else if (untrack(() => restored)) editor.keepDraft(d.of, null);
   });
   function closed() {
     if (!dirty || saving) return;
-    toasts.show(isEdit ? 'Your changes are kept until you open this again' : 'Your unfinished entry is kept', { action: { label: 'Throw away', run: () => editor.keepDraft(null) } });
+    const of = sourceNow();
+    toasts.show(isEdit ? 'Your changes are kept until you open this again' : 'Your unfinished entry is kept', { action: { label: 'Throw away', run: () => editor.keepDraft(of, null) } });
   }
+  editor.leaving = closed;
   function startOver() {
-    editor.keepDraft(null);
+    editor.keepDraft(sourceNow(), null);
     untrack(init);
   }
   function fail(e: unknown) {
@@ -202,7 +272,7 @@
 
   // Autofill postings from the most recent transaction with the same payee (like `hledger add`).
   async function autofill(payee: string) {
-    if (isEdit || autofilled) return;
+    if (isEdit || (autofilled && !quick)) return;
     type T = import('$lib/contracts/engine').Txn;
     const same = (t: T) => !!t.source && (t.description === payee || splitDescription(t.description).payee === payee);
     let prev = [...app.txns].reverse().find(same);
@@ -211,7 +281,8 @@
       const re = payee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       prev = (await app.engine.transactions({ query: [`desc:^${re}`] }).catch(() => [])).filter(same).pop();
     }
-    if (!prev || rows.some((r) => r.account || r.amount || r.note)) return;
+    if (quick) return likeLast(prev);
+    if (!prev || (linesNow() !== untouched && rows.some((r) => r.account || r.amount || r.note))) return;
     // From its own text: what was written, without amounts hledger worked out or lines added by rules.
     const text = app.sourceText(prev);
     if (!text) return;
@@ -225,6 +296,39 @@
     } catch {
       /* unusual text: leave the form as it is */
     }
+  }
+
+  /** The simple form: what was typed or chosen stays; the rest is as it was last time. */
+  function likeLast(prev: import('$lib/contracts/engine').Txn | undefined) {
+    like = null;
+    const text = prev && app.sourceText(prev);
+    if (!text) return;
+    try {
+      const lines = draftFromText(text).postings.map(({ comment: _c, assertion: _a, status: _s, ...p }) => p);
+      const [a, b] = lines.map(rowFrom);
+      const plain = (r: Row | undefined): r is Row => !!r && !r.price && !Object.entries(r.keep).some(([k, v]) => v && !(k === 'type' && v === 'regular'));
+      const q = lines.length === 2 && plain(a) && plain(b) ? quickOrder(a, b, app.isMoney, (r) => (r.amount ? Number(parseAmountInput(r.amount, styleOf(r.commodity || defaultCommodity).decimalMark).quantity ?? NaN) : null)) : null;
+      if (!q) {
+        like = { date: prev.date, split: lines };
+        return;
+      }
+      if (q.kind !== kind && (mine.kind || mine.to || mine.from)) return;
+      kind = q.kind;
+      if (!mine.to) rows[0]!.account = q.to.account;
+      if (!mine.from) rows[1]!.account = q.from.account;
+      if (!mine.amount) {
+        rows[0]!.amount = q.amount;
+        rows[0]!.commodity = q.commodity === defaultCommodity ? '' : q.commodity;
+      }
+      if (!(mine.to && mine.from && mine.amount)) like = { date: prev.date, split: null };
+    } catch {
+      /* unusual text: leave the form as it is */
+    }
+  }
+  function useSplit() {
+    rows = like!.split!.map(rowFrom);
+    if (rows.length === 2 && rows.every((r) => r.amount) && !rows.some((r) => r.price || r.keep.cost)) rows[1]!.amount = '';
+    allFields();
   }
 
   const parsed = $derived(
@@ -283,7 +387,21 @@
     if (priceless >= 0) return `Posting ${priceless + 1} has a price but no amount`;
     return null;
   });
-  const canSave = $derived(!saving && blocked === null);
+  const missing = $derived.by(() => {
+    const [to, from] = rows;
+    const p = parsed[0];
+    if (!to || !from || !p) return '';
+    if (p.error) return "The amount isn't a number";
+    if (p.quantity == null) return 'Enter the amount';
+    if (Number(p.quantity) <= 0) return 'Enter an amount above zero';
+    if (!description.trim()) return kind === 'moved' ? 'Add a description' : kind === 'spent' ? 'Say who it went to' : 'Say who it came from';
+    if (!to.account) return kind === 'spent' ? 'Choose what it was for' : kind === 'received' ? 'Choose where it was paid into' : 'Choose where it went';
+    if (!from.account) return kind === 'spent' ? 'Choose what you paid with' : 'Choose where it came from';
+    if (to.account === from.account) return 'Choose two different accounts';
+    return date ? null : 'Choose a date';
+  });
+  const canSave = $derived(!saving && (quick ? missing : blocked) === null);
+  const total = $derived(quick && parsed[0]?.quantity && !parsed[0].error ? formatAmount({ commodity: parsed[0].commodity, quantity: parsed[0].quantity, style: styleOf(parsed[0].commodity) }) : '');
 
   function toDraft(): TxnDraft {
     const postings: PostingDraft[] = [];
@@ -293,7 +411,7 @@
       const pd: PostingDraft = { ...r.keep, account: r.account.trim() };
       if (r.note.trim()) pd.comment = r.note.trim();
       if (p.quantity != null) {
-        pd.amount = toJournalNumber(p.quantity, styleOf(p.commodity));
+        pd.amount = toJournalNumber(withTypedZeros(p.quantity, r.amount), styleOf(p.commodity));
         pd.commodity = p.commodity;
         const price = prices[i];
         if (price?.quantity) {
@@ -322,6 +440,7 @@
   });
 
   async function save() {
+    const of = sourceNow();
     saving = true;
     errors = [];
     try {
@@ -332,7 +451,7 @@
       } else if (t) await app.editTxn(t, toDraft(), editor.files);
       else await app.addTxn(toDraft(), targetFile);
       const run = app.undoLast();
-      editor.keepDraft(null);
+      editor.keepDraft(of, null);
       editor.open = false;
       toasts.show(isEdit ? 'Saved' : 'Added', { tone: 'ok', ...(run ? { action: { label: 'Undo', run } } : {}) });
     } catch (e) {
@@ -349,10 +468,11 @@
       confirming = true;
       return;
     }
+    const of = sourceNow();
     saving = true;
     try {
       await app.deleteTxn(editor.txn, editor.files);
-      editor.keepDraft(null);
+      editor.keepDraft(of, null);
       editor.open = false;
     } catch (e) {
       fail(e);
@@ -362,11 +482,14 @@
     }
   }
 
+  let wasQuick = false;
   // Both directions carry what was typed; text nobody changed keeps its own layout.
   function toggleRaw() {
     modeNote = '';
     if (!raw) {
       if (JSON.stringify(formNow()) !== inStep || !rawText) rawText = asText();
+      wasQuick = quick;
+      quick = false;
     } else if (rawText.trim() !== '') {
       if (!textDraft) {
         modeNote = 'This text holds more than one entry (or something the form has no field for), so it can only be edited as text.';
@@ -375,8 +498,9 @@
       applyDraft(textDraft);
       while (rows.length < 2) rows.push(blank());
     }
-    inStep = JSON.stringify(formNow());
     raw = !raw;
+    if (!raw && wasQuick) toSimple();
+    inStep = JSON.stringify(formNow());
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -423,25 +547,62 @@
   }
 </script>
 
-<Sheet bind:open={editor.open} title={isEdit ? 'Edit' : 'New transaction'} wide={raw} keepOpen={dirty} onclose={closed}>
+{#snippet fileMenu()}
+  <label class="target">
+    <span class="sr-only">Save to file</span>
+    <select class="input" bind:value={targetFile} onchange={() => (targetTouched = true)}>
+      {#each journalFiles as f (f)}<option value={f}>{f}</option>{/each}
+    </select>
+  </label>
+{/snippet}
+{#snippet part()}
+  {#if splitTag && bareTag}
+    <label class="check"><input type="checkbox" checked={partOf !== null} onchange={(e) => (comment = setTag(comment, splitTag, e.currentTarget.checked ? '' : null))} /> {splitTag[0]!.toUpperCase() + splitTag.slice(1)}</label>
+  {:else if splitTag}
+    <div class="field">
+      <label class="label" for="txn-part">{splitTag[0]!.toUpperCase() + splitTag.slice(1)}</label>
+      <Autocomplete id="txn-part" label={splitTag} bind:value={() => partShown, setPart} options={app.bookValues.filter(Boolean)} placeholder={partFromLines ? `${partFromLines} (from its lines or accounts)` : app.books?.other || 'None'} />
+    </div>
+  {/if}
+{/snippet}
+
+<Sheet bind:open={editor.open} title={isEdit ? 'Edit' : 'New transaction'} wide={raw} dock paper={quick} keepOpen={dirty} onclose={closed}>
   {#if errors.length}<ErrorPanel title={errorTitle} {errors} compact />{/if}
   {#if restored}<p class="restored"><mark>Unfinished</mark> This is what you had typed last time. <button class="link" type="button" onclick={startOver}>Start over</button></p>{/if}
 
-  <div class="mode">
-    <button class="chip" type="button" aria-pressed={!raw} onclick={() => raw && toggleRaw()}>Form</button>
-    <button class="chip" type="button" aria-pressed={raw} onclick={() => !raw && toggleRaw()}>Text</button>
-    {#if !isEdit && journalFiles.length > 1}
-      <label class="target">
-        <span class="sr-only">Save to file</span>
-        <select class="input" bind:value={targetFile} onchange={() => (targetTouched = true)}>
-          {#each journalFiles as f (f)}<option value={f}>{f}</option>{/each}
-        </select>
-      </label>
-    {/if}
-  </div>
+  {#if !quick}
+    <div class="mode">
+      <div class="seg" role="group" aria-label="Edit as">
+        <button type="button" aria-pressed={!raw} onclick={() => raw && toggleRaw()}>Form</button>
+        <button type="button" aria-pressed={raw} onclick={() => !raw && toggleRaw()}>Text</button>
+      </div>
+      {#if canSimplify}<button class="link" type="button" onclick={toSimple}>Fewer fields</button>{/if}
+      {#if !isEdit && journalFiles.length > 1}{@render fileMenu()}{/if}
+    </div>
+  {/if}
   {#if modeNote}<p class="small" role="status">{modeNote}</p>{/if}
 
-  {#if raw}
+  {#if quick}
+    <form class="form quick" onsubmit={(e) => { e.preventDefault(); if (canSave) void save(); }}>
+      <QuickForm bind:lines={rows} bind:kind bind:mine bind:date bind:description usual={defaultCommodity} onwho={autofill}>
+        {#snippet hint()}
+          <p class="small muted" role="status">{#if like?.split}Last time, on {dayMonth(like.date)}, this had {like.split.length} lines. <button type="button" class="link" onclick={useSplit}>Fill them in</button>{:else if like}Filled in like last time, on {dayMonth(like.date)}{/if}</p>
+        {/snippet}
+      </QuickForm>
+      {@render part()}
+      {#if noteOpen}<label class="field"><span>Note</span><textarea class="input note" rows={Math.max(1, comment.split('\n').length)} bind:value={comment}></textarea></label>{/if}
+      <div class="links">
+        <button type="button" class="link" onclick={split}>Split it</button>
+        {#if !noteOpen}<button type="button" class="link" onclick={() => (noteOpen = true)}>Add a note</button>{/if}
+        <button type="button" class="link" onclick={allFields}>All fields</button>
+      </div>
+      <div>
+        <div class="goes"><span class="muted">Goes into {#if journalFiles.length > 1}{@render fileMenu()}{:else}{targetFile}{/if}</span><button type="button" class="link" onclick={toggleRaw}>Edit as text</button></div>
+        <pre class="preview">{narrowed(asText().trimEnd())}</pre>
+      </div>
+      <button type="submit" hidden aria-label="Save"></button>
+    </form>
+  {:else if raw}
     <label class="field">
       <span>Journal text</span>
       <textarea class="input" rows="10" bind:value={rawText} spellcheck="false" autocapitalize="off" aria-describedby="raw-status"></textarea>
@@ -464,14 +625,7 @@
           <select class="input" bind:value={status} onchange={() => rows.forEach((r) => (r.keep = withMark(r.keep, '')))}><option value="">{half ? 'Partly cleared' : 'Not cleared'}</option><option value="!">Pending</option><option value="*">Cleared</option></select>
         </label>
       </div>
-      {#if splitTag && bareTag}
-        <label class="check"><input type="checkbox" checked={partOf !== null} onchange={(e) => (comment = setTag(comment, splitTag, e.currentTarget.checked ? '' : null))} /> {splitTag[0]!.toUpperCase() + splitTag.slice(1)}</label>
-      {:else if splitTag}
-        <div class="field">
-          <label class="label" for="txn-part">{splitTag[0]!.toUpperCase() + splitTag.slice(1)}</label>
-          <Autocomplete id="txn-part" label={splitTag} bind:value={() => partShown, setPart} options={app.bookValues.filter(Boolean)} placeholder={partFromLines ? `${partFromLines} (from its lines or accounts)` : app.books?.other || 'None'} />
-        </div>
-      {/if}
+      {@render part()}
 
       <div class="postings" role="group" aria-label="Postings">
         {#each rows as r, i (r.key)}
@@ -542,28 +696,42 @@
   {/if}
 
   {#snippet footer()}
-    {#if !raw && blocked && dirty}<span class="why" role="status">{blocked}</span>{/if}
-    {#if isEdit}
-      <button class="btn danger" type="button" onclick={remove} disabled={saving}>{confirming ? 'Really delete?' : 'Delete'}</button>
-      <span class="gap"></span>
+    {#if quick}
+      {#if missing && dirty}<span class="why" role="status">{missing}</span>{/if}
+      <button class="btn primary big" type="button" onclick={save} disabled={!canSave}>{saving ? 'Saving…' : `Add ${total}`.trim()}</button>
+    {:else}
+      {#if !raw && blocked && dirty}<span class="why" role="status">{blocked}</span>{/if}
+      {#if isEdit}
+        <button class="btn danger" type="button" onclick={remove} disabled={saving}>{confirming ? 'Really delete?' : 'Delete'}</button>
+        <span class="gap"></span>
+      {/if}
+      <button class="btn" type="button" onclick={() => { editor.open = false; closed(); }}>Close</button>
+      <button class="btn primary" type="button" onclick={save} disabled={raw ? saving || !rawText.trim() || checked !== rawText || (rawErrors.length > 0 && !app.loadErrors.length) : !canSave}>
+        {saving ? 'Saving…' : isEdit ? 'Save' : 'Add'}
+      </button>
     {/if}
-    <button class="btn" type="button" onclick={() => { editor.open = false; closed(); }}>Close</button>
-    <button class="btn primary" type="button" onclick={save} disabled={raw ? saving || !rawText.trim() || checked !== rawText || (rawErrors.length > 0 && !app.loadErrors.length) : !canSave}>
-      {saving ? 'Saving…' : isEdit ? 'Save' : 'Add'}
-    </button>
   {/snippet}
 </Sheet>
 
 <style>
-  .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .mode { display: flex; gap: 6px 20px; align-items: center; flex-wrap: wrap; }
+  .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; container-type: inline-size; }
+  .quick { gap: 16px; }
+  .mode { display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; }
+  .mode .seg { width: 11rem; }
+  .mode .seg button { min-height: 36px; }
+  .links { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .goes { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 8px; font-size: var(--fs-s); }
+  .goes .target { display: inline-block; margin: 0 2px; vertical-align: middle; }
+  .goes .target select { max-width: 11rem; }
+  .preview { margin: 2px 0 0; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-xs); line-height: 1.55; overflow-x: auto; }
+  .big { flex: 1; min-height: 54px; font-size: var(--fs); }
   .target { margin-left: auto; min-width: 0; }
   .target select { --h: 36px; padding-inline: 8px; font-size: var(--fs-s); max-width: 220px; }
   .restored { font-size: var(--fs-s); }
   .restored .link { display: inline; }
   .row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 12px; }
   .note { min-height: 0; font-family: var(--font); font-size: var(--fs); line-height: 1.4; resize: vertical; }
-  .postings { border-top: 1.5px solid var(--rule); }
+  .postings { border-top: 1px solid var(--border-2); }
   .posting { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; align-items: start; padding: 10px 0 6px; border-bottom: 1px solid var(--border); }
   .posting.more { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; }
   .amt { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(3.4rem, auto); gap: 4px; }
@@ -579,7 +747,7 @@
   .under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
   .why { flex: 1 1 100%; font-size: var(--fs-s); }
   .gap { flex: 1; }
-  @media (max-width: 560px) {
+  @container (max-width: 480px) {
     .posting { grid-template-columns: minmax(0, 1fr); }
     .posting.more { grid-template-columns: minmax(0, 1fr) auto; }
     .posting > :global(.ac), .amt { grid-column: 1; }

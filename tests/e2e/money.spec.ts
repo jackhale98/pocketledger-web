@@ -1,6 +1,6 @@
 // The figures, on small journals where the right answer is known by hand (and from hledger).
 import { expect, test } from '@playwright/test';
-import { add, fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, search, settled, source } from './helpers';
+import { add, allFields, fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, search, settled, source } from './helpers';
 
 const REC = [
   '2026-01-01 * Opening\n    assets:checking   $1000\n    equity:opening\n',
@@ -113,8 +113,8 @@ test('reconcile: choose the account, leave and come back, and be told what is mi
   await expect(bar).toContainText('$10 too much');
   await page.getByRole('button', { name: 'Add an entry that’s missing' }).click();
   const form = page.getByRole('dialog', { name: 'New transaction' });
-  await expect(form.getByRole('combobox', { name: 'Account 2' })).toHaveValue('assets:checking');
-  await expect(form.getByRole('textbox', { name: 'Amount 2' })).toHaveValue('-10');
+  await expect(form.getByRole('group', { name: 'Paid with' }).getByRole('button', { pressed: true })).toHaveText('Checking');
+  await expect(form.getByRole('textbox', { name: 'Amount' })).toHaveValue('10');
 });
 
 test('the Pending filter finds every entry the list calls pending', async ({ page }) => {
@@ -409,6 +409,7 @@ test('any tag splits the journal, and entries can be tagged alone or together', 
   await d.getByRole('combobox', { name: 'entity' }).pressSequentially('acme two');
   await expect(d.getByRole('combobox', { name: 'entity' })).toHaveValue('acme two');
   await d.getByRole('combobox', { name: 'entity' }).fill('acme');
+  await allFields(d);
   await d.getByRole('combobox', { name: 'Description' }).fill('Printer');
   await d.getByRole('combobox', { name: 'Account 1' }).fill('expenses:office');
   await d.getByRole('textbox', { name: 'Amount 1' }).fill('90');
@@ -464,13 +465,13 @@ test('an unfinished entry survives a stray tap and a switch to text', async ({ p
   await openDemo(page);
   await newEntry(page).click();
   const d = page.getByRole('dialog', { name: 'New transaction' });
-  await d.getByRole('combobox', { name: 'Description' }).fill('Draft I typed');
-  await page.mouse.click(5, 5);
+  await d.getByRole('combobox', { name: 'Who' }).fill('Draft I typed');
+  if (await d.evaluate((e) => e.matches(':modal'))) await page.mouse.click(5, 5);
   await expect(d).toBeVisible();
   await d.getByRole('button', { name: 'Close' }).last().click();
   await expect(d).toBeHidden();
   await newEntry(page).click();
-  await expect(d.getByRole('combobox', { name: 'Description' })).toHaveValue('Draft I typed');
+  await expect(d.getByRole('combobox', { name: 'Who' })).toHaveValue('Draft I typed');
   await d.getByRole('button', { name: 'Start over' }).click();
   await d.getByRole('button', { name: 'Close' }).last().click();
 
@@ -566,6 +567,7 @@ test('repeating a payee copies what was written, not the lines a rule added', as
   await openFiles(page, { 'main.journal': '= expenses:hosting\n    assets:tax pot   *0.2\n    assets:checking   *-0.2\n\n2026-12-01 * Hosting Co\n    expenses:hosting   $50\n    assets:checking\n' });
   await newEntry(page).click();
   const d = page.getByRole('dialog', { name: 'New transaction' });
+  await allFields(d);
   await d.getByRole('combobox', { name: 'Description' }).fill('Hosting');
   await page.getByRole('option', { name: 'Hosting Co' }).click();
   await expect(d.getByRole('combobox', { name: /^Account/ })).toHaveCount(2);

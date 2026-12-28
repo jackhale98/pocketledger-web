@@ -6,6 +6,7 @@
   import { href } from '../state/router.svelte';
   import Money from '../components/Money.svelte';
   import Icon from '../components/Icon.svelte';
+  import Symbol from '../components/Symbol.svelte';
   import ValueIn from '../components/ValueIn.svelte';
   import BookSelect from '../components/BookSelect.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
@@ -106,11 +107,11 @@
   <ErrorPanel title="hledger couldn't produce balances" errors={error.errors ?? [{ kind: 'internal', message: String(error) }]} />
   <button class="btn small" type="button" onclick={() => { error = null; attempt++; }}>Try again</button>
 {:else if !report}
-  <div class="card">{#each Array(6) as _, i (i)}<div class="sk"><div class="skeleton" style="width:40%;height:14px"></div></div>{/each}</div>
+  <div class="panel">{#each Array(6) as _, i (i)}<div class="sk"><div class="skeleton" style="width:40%;height:14px"></div></div>{/each}</div>
 {:else if report.rows.length === 0}
-  <div class="card card-pad muted">No accounts with balances.</div>
+  <div class="panel muted">No accounts with balances.</div>
 {:else}
-  <div class="card tree" role="treegrid" aria-label="Account balances">
+  <div class="panel tree" role="treegrid" aria-label="Account balances">
     {#each rows as r (r.account)}
       <div class="node" role="row" aria-level={r.indent + 1} aria-expanded={r.parent ? !collapsed.has(r.account) : undefined} style:--indent={r.indent}>
         <span role="gridcell" class="name">
@@ -118,8 +119,8 @@
             <button class="twist" type="button" onclick={() => toggle(r.account)} aria-label="{collapsed.has(r.account) ? 'Expand' : 'Collapse'} {r.account}">
               <Icon name={collapsed.has(r.account) ? 'chevron-right' : 'chevron-down'} size={16} />
             </button>
-          {:else}<span class="twist"></span>{/if}
-          <a href={href('account', r.account)} class:top={r.indent === 0}>{r.displayName}</a>
+          {:else}<span class="tile"><Symbol sym={app.symbol(r.account)} size={30} /></span>{/if}
+          <a href={href('account', r.account)} class="nm" class:top={r.indent === 0}>{r.displayName}</a>
         </span>
         <span role="gridcell" class="val" class:top={r.indent === 0}><Money value={r.amount} /></span>
       </div>
@@ -132,18 +133,23 @@
 {/if}
 
 <style>
-  .controls { display: flex; flex-wrap: wrap; gap: 0 clamp(10px, 2.6vw, 20px); align-items: center; }
-  .controls + .controls { padding: 4px 0 8px; }
-  .options { gap: 6px 20px; }
-  .find { flex: 1 1 9rem; max-width: 20rem; --h: 40px; padding-inline: 10px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .controls + .controls { padding-top: 10px; }
+  .controls + .panel { margin-top: 12px; }
+  .panel { max-width: 52rem; padding-block: 4px; }
+  .muted.panel { padding-block: 16px; }
+  .options { gap: 6px 18px; }
+  .find { flex: 1 1 9rem; max-width: 20rem; --h: 38px; padding-inline: 10px; }
   .check { display: inline-flex; gap: 8px; align-items: center; font-size: var(--fs-s); min-height: 40px; }
   .node { display: flex; align-items: flex-start; gap: 10px; min-height: 46px; padding: 3px 0 3px calc(var(--indent, 0) * 16px); border-bottom: 1px solid var(--border); }
+  .node:last-child { border-bottom: 0; }
   .name { display: flex; align-items: flex-start; min-width: 0; flex: 1; margin-left: -6px; }
   .name a { text-decoration: none; overflow-wrap: anywhere; padding: 9px 0; }
   .name a:hover { text-decoration: underline; }
   .top { font-weight: 600; }
   .twist { width: 28px; height: 40px; flex: none; display: grid; place-items: center; border: 0; background: none; color: var(--text-3); }
+  .tile { padding: 5px 10px 0 6px; }
   .val { padding: 9px 0; }
-  .sum { font-weight: 600; border-top: 1px solid var(--rule); border-bottom: 3px double var(--rule); margin-top: -1px; }
+  .sum { font-weight: 600; border-top: 1px solid var(--border-2); border-bottom: 3px double var(--border-strong); margin-top: -1px; }
   .sk { padding: 18px 0; border-bottom: 1px solid var(--border); }
 </style>

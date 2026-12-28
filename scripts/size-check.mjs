@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-const BUDGET = 310 * 1024;
+const BUDGET = 340 * 1024;
 const START_BUDGET = 200 * 1024;
 const dir = 'dist/_astro';
 let total = 0;

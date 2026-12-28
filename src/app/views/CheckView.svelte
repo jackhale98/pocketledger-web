@@ -58,7 +58,7 @@
 
 <style>
   .intro { max-width: 40rem; padding: 4px 0 12px; }
-  ul { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1.5px solid var(--rule); }
+  ul { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid var(--border-2); }
   li { padding: 10px 0; border-bottom: 1px solid var(--border); }
   .row { display: flex; gap: 14px; align-items: flex-start; }
   .t { flex: 1; min-width: 0; display: grid; }

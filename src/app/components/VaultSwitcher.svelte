@@ -33,8 +33,8 @@
 <style>
   .vs { position: relative; }
   .current { width: 100%; display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: none; text-align: left; }
-  .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .menu { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--lift); }
+  .name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; overflow: hidden; background: var(--surface); color: var(--text); --focus: #1d5fd1; border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--lift); }
   .menu button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--tap); padding: 6px 12px; border: 0; background: none; text-align: left; }
   .menu button:hover { background: var(--surface-2); }
   .menu .sep { border-top: 1px solid var(--border); font-weight: 600; }

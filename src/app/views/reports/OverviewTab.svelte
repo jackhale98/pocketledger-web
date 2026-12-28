@@ -99,7 +99,7 @@
     const at = shown.prefix;
     return breakdown.rows
       .filter((r) => r.account === at || r.account.startsWith(at + ':'))
-      .map((r) => ({ name: r.account, label: r.account === at ? `${at.split(':').pop()} itself` : r.account.slice(at.length + 1), value: numberIn(r.total, commodity) }));
+      .map((r) => ({ name: r.account, label: r.account === at ? `${at.split(':').pop()} itself` : r.account.slice(at.length + 1), value: numberIn(r.total, commodity), sym: app.symbol(r.account) }));
   });
   const bdTotal = $derived(breakdown ? numberIn(breakdown.totals.total, commodity) : 0);
   function pick(name: string) {
@@ -179,7 +179,7 @@
         labels={flowCols.map((c) => columnLabel(c.begin, c.end))}
         series={[
           { name: 'In', color: 'var(--pos)', values: incomeVals },
-          { name: 'Out', color: 'var(--text)', values: expenseVals },
+          { name: 'Out', color: 'var(--line)', values: expenseVals },
         ]}
         format={fmt}
         prefix={prefixSymbol}
@@ -242,13 +242,13 @@
   .hero { font-size: var(--fs-hero); font-weight: 600; line-height: 1.12; letter-spacing: -0.02em; overflow-wrap: anywhere; }
   .sub { font-size: var(--fs-s); color: var(--text-2); margin: 2px 0 6px; }
   .small { font-size: var(--fs-xs); margin-top: 6px; }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
-  .sums { width: 100%; border-collapse: collapse; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
+  .sums { width: 100%; border-collapse: collapse; border-top: 1px solid var(--border-2); }
   .sums caption { text-align: left; font-weight: 600; padding: 0 0 8px; }
   .sums th { text-align: left; font-weight: inherit; }
   .sums td { text-align: right; }
   .sums th, .sums td { padding: 9px 0; border-bottom: 1px solid var(--border); }
-  .sums .total th, .sums .total td { border-bottom: 3px double var(--rule); border-top: 1px solid var(--rule); font-size: var(--fs-l); }
+  .sums .total th, .sums .total td { border-bottom: 3px double var(--border-strong); border-top: 1px solid var(--border-2); font-size: var(--fs-l); }
   .sums small { font-size: var(--fs-xs); font-weight: 400; }
   .links { display: grid; margin-top: 18px; }
   .links a { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 11px 0; border-bottom: 1px solid var(--border); text-decoration: none; }
@@ -256,7 +256,7 @@
   .links a:hover span { text-decoration: underline; }
   .links span { font-weight: 600; white-space: nowrap; }
   .links small { color: var(--text-3); font-size: var(--fs-xs); text-align: right; }
-  .tools { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; margin-top: -4px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-s); min-height: 40px; margin-left: auto; }
   .crumbs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-s); padding: 4px 0; }
   .reg { margin-left: auto; }

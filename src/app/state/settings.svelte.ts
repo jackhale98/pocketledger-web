@@ -1,6 +1,7 @@
 // Per-device preferences (localStorage). Journals and tokens never live here.
 import type { QueryOpts } from '$lib/contracts/engine';
 import { setTaxYearStart } from '../lib/periods';
+import type { Choice } from '../lib/symbols';
 
 const KEY = 'pl:settings';
 
@@ -23,6 +24,8 @@ export interface Settings {
   fullNames: boolean;
   /** Open every file on the Sync page to show what changed in it. */
   showChanges: boolean;
+  /** The symbols a person chose for accounts, by full account name. */
+  symbols: Record<string, Choice>;
   /** First day of the tax or financial year, MM-DD ('01-01' = calendar year). */
   yearStart: string;
 }
@@ -39,6 +42,7 @@ const defaults: Settings = {
   hideAmounts: false,
   fullNames: false,
   showChanges: false,
+  symbols: {},
   yearStart: '01-01',
 };
 
@@ -59,6 +63,7 @@ class SettingsStore {
   v = $state<Settings>(typeof localStorage !== 'undefined' ? read() : { ...defaults });
   constructor() {
     setTaxYearStart(this.v.yearStart);
+    if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-full-names', this.v.fullNames);
   }
   set<K extends keyof Settings>(k: K, value: Settings[K]) {
     this.v[k] = value;
@@ -66,6 +71,7 @@ class SettingsStore {
     try {
       localStorage.setItem(KEY, JSON.stringify(this.v));
       if (k === 'hideAmounts') document.documentElement.toggleAttribute('data-private', !!value);
+      if (k === 'fullNames') document.documentElement.toggleAttribute('data-full-names', !!value);
       if (k === 'theme') {
         if (value === 'system') delete document.documentElement.dataset.theme;
         else document.documentElement.dataset.theme = value as string;

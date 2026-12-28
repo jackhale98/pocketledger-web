@@ -1,13 +1,18 @@
 import { createHash } from 'node:crypto';
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import type { GitHubRepo } from '../helpers/github-git';
 
 export const rows = (page: Page) => page.locator('main li button.row');
 
+/** The newest entries on Home, where the app opens. */
+export const recent = (page: Page) => page.locator('main .recent li button');
+
 export async function openDemo(page: Page) {
   await page.goto('app/');
   // The engine compiles, parses the demo journal, then the list renders.
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+  await go(page, 'transactions');
   await expect(page.getByRole('heading', { level: 1, name: 'Transactions' })).toBeVisible();
   await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
 }
@@ -50,9 +55,13 @@ export async function openFiles(page: Page, files: Record<string, string>) {
 
 export const newEntry = (page: Page) => page.getByRole('button', { name: 'New transaction' }).locator('visible=true').first();
 
+/** From the simple form to the one with every field. */
+export const allFields = (d: Locator) => d.getByRole('button', { name: 'All fields' }).click();
+
 export async function add(page: Page, e: { desc: string; to: string; amount: string; from: string; file?: string }) {
   await newEntry(page).click();
   const d = page.getByRole('dialog', { name: 'New transaction' });
+  await allFields(d);
   await d.getByRole('combobox', { name: 'Description' }).fill(e.desc);
   await d.getByRole('combobox', { name: 'Account 1' }).fill(e.to);
   await d.getByRole('textbox', { name: 'Amount 1' }).fill(e.amount);

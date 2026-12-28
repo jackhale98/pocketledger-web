@@ -1,6 +1,6 @@
 // The app over the demo journal: every page, its accessibility, and the main things people do.
 import { expect, test } from '@playwright/test';
-import { fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, search, settled } from './helpers';
+import { allFields, fits, go, newEntry, noAxeViolations, openDemo, openFiles, rows, search, settled } from './helpers';
 
 test('landing page is accessible and links to the app', async ({ page }) => {
   await page.goto('./');
@@ -15,6 +15,7 @@ test('add, edit, delete and undo a transaction', async ({ page }) => {
   await noAxeViolations(page);
   await newEntry(page).click();
   const d = page.getByRole('dialog', { name: 'New transaction' });
+  await allFields(d);
   await d.getByRole('combobox', { name: 'Description' }).fill('E2E Bakery | croissants');
   await d.getByRole('combobox', { name: 'Account 1' }).fill('expenses:dining');
   await d.getByRole('textbox', { name: 'Amount 1' }).fill('7.25');
@@ -49,7 +50,7 @@ test('add, edit, delete and undo a transaction', async ({ page }) => {
 test('an unbalanced text edit is refused with hledger’s message', async ({ page }) => {
   await openDemo(page);
   await rows(page).first().click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Edit text' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit as text' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit' });
   const ta = edit.getByRole('textbox', { name: 'Journal text' });
   // Give the inferred posting an explicit, wrong amount.
@@ -58,7 +59,7 @@ test('an unbalanced text edit is refused with hledger’s message', async ({ pag
   await expect(edit.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 });
 
-const VIEWS = ['accounts', 'account/assets:checking', 'budget', 'reports', 'reports/table', 'reports/account', 'reports/investments', 'reports/forecast', 'reports/prices', 'reports/stats', 'statements', 'recurring', 'import', 'reconcile', 'close', 'files', 'files/main.journal', 'check', 'console', 'sync', 'settings', 'more'];
+const VIEWS = ['home', 'accounts', 'account/assets:checking', 'budget', 'reports', 'reports/table', 'reports/account', 'reports/investments', 'reports/forecast', 'reports/prices', 'reports/stats', 'statements', 'recurring', 'import', 'reconcile', 'close', 'files', 'files/main.journal', 'check', 'console', 'sync', 'settings', 'more'];
 for (const theme of ['light', 'dark'] as const) {
   test(`every page loads, fits and is accessible (${theme})`, async ({ page }) => {
     test.setTimeout(120_000);
@@ -127,6 +128,8 @@ test('fields that share a row line up', async ({ page }) => {
   await check('transaction filters', 2);
   await page.getByRole('button', { name: 'New transaction' }).locator('visible=true').first().click();
   const sheet = page.getByRole('dialog', { name: 'New transaction' });
+  await check('simple form', 1);
+  await allFields(sheet);
   await sheet.getByRole('button', { name: 'Add a note, code or second date' }).click();
   await check('entry form', 2);
   // The sheet keeps its width: nothing in it scrolls sideways, and no field is small enough for iOS to zoom in on.
@@ -161,6 +164,7 @@ test('reports follow a change at once', async ({ page }) => {
   const before = await cash.innerText();
   await newEntry(page).click();
   const d = page.getByRole('dialog', { name: 'New transaction' });
+  await allFields(d);
   await d.getByRole('combobox', { name: 'Description' }).fill('Kiosk');
   await d.getByRole('combobox', { name: 'Account 1' }).fill('expenses:coffee');
   await d.getByRole('textbox', { name: 'Amount 1' }).fill('1');
@@ -234,7 +238,6 @@ test('reconciling a card clears the entry, and needs no balance to do it', async
   await go(page, 'transactions');
   await search(page, 'Bookshop');
   await rows(page).filter({ hasText: 'Bookshop' }).first().click();
-  await page.getByRole('button', { name: 'Show text' }).click();
   const code = page.getByRole('dialog').locator('pre.src');
   // The card is the only side with a statement, so the pending entry as a whole is cleared.
   await expect(code).toContainText(/\* Bookshop \| Birthday gift/);
@@ -244,7 +247,7 @@ test('reconciling a card clears the entry, and needs no balance to do it', async
 test('editing in the form keeps a second date', async ({ page }) => {
   await openDemo(page);
   await rows(page).first().click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Edit text' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Edit as text' }).click();
   const edit = page.getByRole('dialog', { name: 'Edit' });
   const ta = edit.getByRole('textbox', { name: 'Journal text' });
   await ta.fill((await ta.inputValue()).replace(/^(\d{4}-\d\d-\d\d)/, '$1=$1'));

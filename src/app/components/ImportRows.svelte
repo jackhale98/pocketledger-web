@@ -108,9 +108,9 @@
 
 <style>
   small { font-size: var(--fs-xs); }
-  .tools { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; padding-top: 6px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; padding-top: 6px; }
   .end { margin-left: auto; }
-  .rows { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--rule); }
+  .rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border-2); }
   .rows li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; column-gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .tick { grid-row: 1 / span 2; display: grid; justify-items: start; align-items: start; padding-top: 2px; cursor: pointer; min-height: var(--tap); }
   .desc { display: grid; overflow-wrap: anywhere; }

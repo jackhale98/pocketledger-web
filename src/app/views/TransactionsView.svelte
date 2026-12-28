@@ -1,19 +1,21 @@
 <script lang="ts">
   import { listMark } from '$lib/journal/status';
   import type { Txn } from '$lib/contracts/engine';
-  import type { MixedAmount } from '$lib/contracts/amount';
-  import { dec, formatAmount, isNegative, sumMixed } from '$lib/engine/decimal';
+  import { dec, formatAmount } from '$lib/engine/decimal';
   import { parseQuery } from '$lib/engine/args';
   import { EngineCallError } from '$lib/engine/client';
   import { app } from '../state/app.svelte';
   import { editor } from '../state/editor.svelte';
-  import { presetRange, rangeLabel, rangeOptions, monthName, dayParts, type PresetId } from '../lib/periods';
-  import { splitDescription, subline } from '../lib/names';
+  import { settings } from '../state/settings.svelte';
+  import { headline, type Head } from '../lib/headline';
+  import { longDay, monthOnly, presetRange, rangeLabel, rangeOptions, type PresetId } from '../lib/periods';
+  import { aboutLine, splitDescription, subline } from '../lib/names';
+  import { todayISO } from '../lib/amounts';
   import { chartCommodity, styleOf } from '../lib/primary';
   import { ui } from '../state/ui.svelte';
   import RangeSelect from '../components/RangeSelect.svelte';
   import BookSelect from '../components/BookSelect.svelte';
-  import Money from '../components/Money.svelte';
+  import EntryRow from '../components/EntryRow.svelte';
   import Icon from '../components/Icon.svelte';
   import BulkBar from '../components/BulkBar.svelte';
   import { TxnSelection, pickable } from '../state/selection.svelte';
@@ -115,38 +117,8 @@
     );
   });
 
-  const typeOf = $derived(new Map(app.accounts.map((a) => [a.name, a.type])));
-  function acctType(name: string) {
-    let n = name;
-    while (n) {
-      const t = typeOf.get(n);
-      if (t) return t;
-      const i = n.lastIndexOf(':');
-      if (i < 0) break;
-      n = n.slice(0, i);
-    }
-    return /^(assets?|liabilit)/i.test(name) ? 'A' : null;
-  }
-
-  const isMoney = (account: string) => ['A', 'L', 'C'].includes(acctType(account) ?? '');
-
-  type Head = { kind: 'in' | 'out' | 'move'; amount: MixedAmount; where: string };
-  /** What a bank statement would say: money in, money out, or a move between your own accounts. */
-  function headline(t: Txn): Head {
-    const real = t.postings.filter((p) => p.type !== 'virtual');
-    const cash = real.filter((p) => isMoney(p.account));
-    const names = (ps: typeof real) => [...new Set(ps.map((p) => app.short(p.account)))].join(', ');
-    if (cash.length && cash.length < real.length) {
-      const amount = sumMixed(...cash.map((p) => p.amount));
-      const out = amount.length > 0 && amount.every((a) => isNegative(a.quantity));
-      const where = [names(real.filter((p) => !isMoney(p.account))), names(cash)].filter(Boolean).join(', ');
-      return out ? { kind: 'out', amount: amount.map((a) => ({ ...a, quantity: a.quantity.slice(1) })), where } : { kind: amount.some((a) => isNegative(a.quantity)) || !amount.length ? 'move' : 'in', amount, where };
-    }
-    const neg = (p: (typeof real)[number]) => p.amount.length > 0 && p.amount.every((a) => isNegative(a.quantity));
-    const to = t.postings.filter((p) => !neg(p));
-    const from = t.postings.filter(neg);
-    return { kind: 'move', amount: sumMixed(...(to.length ? to : t.postings.slice(0, 1)).map((p) => p.amount)), where: [names(from), names(to)].filter(Boolean).join(' → ') };
-  }
+  const head = (t: Txn) => headline(t, app.isMoney, (n) => app.short(n));
+  const sub = (note: string, h: Head) => (settings.v.fullNames ? subline : aboutLine)(note, h.where);
 
   const filtered = $derived.by(() => {
     let list = queryResult ?? app.txns;
@@ -164,7 +136,7 @@
   const months = $derived.by(() => {
     const out = new Map<string, { in: ReturnType<typeof dec>; out: ReturnType<typeof dec> }>();
     for (const t of filtered) {
-      const h = headline(t);
+      const h = head(t);
       const q = h.amount.find((a) => a.commodity === main)?.quantity;
       const key = t.date.slice(0, 7);
       const m = out.get(key) ?? { in: dec(0), out: dec(0) };
@@ -175,18 +147,29 @@
     return out;
   });
   const groups = $derived.by(() => {
-    const out: { month: string; rows: { t: Txn; first: boolean }[] }[] = [];
-    let last = '';
+    const out: { month: string; days: { date: string; rows: Txn[] }[] }[] = [];
     for (const t of filtered.slice(0, limit)) {
       const month = t.date.slice(0, 7);
-      if (out[out.length - 1]?.month !== month) out.push({ month, rows: [] });
-      out[out.length - 1]!.rows.push({ t, first: t.date !== last });
-      last = t.date;
+      if (out[out.length - 1]?.month !== month) out.push({ month, days: [] });
+      const days = out[out.length - 1]!.days;
+      if (days[days.length - 1]?.date !== t.date) days.push({ date: t.date, rows: [] });
+      days[days.length - 1]!.rows.push(t);
     }
     return out;
   });
+  const today = todayISO();
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
   /** The oldest loaded month may be missing its first days. */
   const partial = (month: string) => !needsEngine && !!app.txnsFrom && `${month}-01` < app.txnsFrom;
+
+  /** The figures at the top: the month the list starts with, or everything that was asked for. */
+  const sums = $derived.by(() => {
+    const top = groups[0]?.month;
+    const add = (l: { in: ReturnType<typeof dec>; out: ReturnType<typeof dec> }[]) => l.reduce((s, m) => ({ in: s.in.plus(m.in), out: s.out.plus(m.out) }), { in: dec(0), out: dec(0) });
+    if (!top) return null;
+    if (preset !== 'all' || search.trim() || statusFilter) return { of: '', ...add([...months.values()]) };
+    return partial(top) ? null : { of: ` in ${monthOnly(top)}`, ...months.get(top)! };
+  });
 
   let sentinel: HTMLElement | undefined = $state();
   $effect(() => {
@@ -245,24 +228,31 @@
   }
 </script>
 
-{#if searchShown}
-  <div class="search">
-    <Icon name="search" size={18} />
-    <label class="sr-only" for="txn-search">Search transactions</label>
-    <input id="txn-search" type="search" placeholder="Name, account, note or amount" bind:value={search} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" onkeydown={(e) => e.key === 'Escape' && closeSearch()} />
-    {#if !wide || search}<button class="icon-btn" type="button" onclick={closeSearch} aria-label="Close search"><Icon name="x" size={18} /></button>{/if}
+<div class="hero">
+  {#if searchShown}
+    <div class="search">
+      <Icon name="search" size={18} />
+      <label class="sr-only" for="txn-search">Search transactions</label>
+      <input id="txn-search" type="search" placeholder="Name, account, note or amount" bind:value={search} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" onkeydown={(e) => e.key === 'Escape' && closeSearch()} />
+      {#if !wide || search}<button class="icon-btn" type="button" onclick={closeSearch} aria-label="Close search"><Icon name="x" size={18} /></button>{/if}
+    </div>
+    {#if isQuery}<p class="hint">Reading this as an hledger query.</p>{/if}
+  {/if}
+  {#if sums && !(sums.in.isZero() && sums.out.isZero())}
+    <dl class="sums">
+      <div><dt>Out{sums.of}</dt><dd class="num">{money(sums.out.toString())}</dd></div>
+      <div class="came"><dt>In</dt><dd class="num">{money(sums.in.toString())}</dd></div>
+    </dl>
+  {/if}
+  <div class="controls">
+    <RangeSelect bind:value={preset} bind:begin={customBegin} bind:end={customEnd} options={rangeOptions()} />
+    <button class="chip" type="button" aria-expanded={filtersOpen} aria-controls="txn-filters" onclick={() => (filtersOpen = !filtersOpen)}>{#if filterCount}<mark>Filter {filterCount}</mark>{:else}Filter{/if} <Icon name="filter" size={16} /></button>
+    <BookSelect />
+    <button class="chip" type="button" aria-pressed={sel.active} disabled={app.readOnly} onclick={() => { sel.active = !sel.active; if (!sel.active) sel.clear(); }}>Select</button>
   </div>
-  {#if isQuery}<p class="hint muted">Reading this as an hledger query.</p>{/if}
-{/if}
-
-<div class="controls">
-  <RangeSelect bind:value={preset} bind:begin={customBegin} bind:end={customEnd} options={rangeOptions()} />
-  <button class="chip" type="button" aria-expanded={filtersOpen} aria-controls="txn-filters" onclick={() => (filtersOpen = !filtersOpen)}>{#if filterCount}<mark>Filter {filterCount}</mark>{:else}Filter{/if}</button>
-  <BookSelect />
-  <button class="chip end" type="button" aria-pressed={sel.active} disabled={app.readOnly} onclick={() => { sel.active = !sel.active; if (!sel.active) sel.clear(); }}>Select</button>
 </div>
 {#if filtersOpen}
-  <div class="filters" id="txn-filters">
+  <div class="filters panel" id="txn-filters">
     <label class="field"><span>Status</span>
       <select class="input" bind:value={statusFilter}>
         <option value="">Any</option><option value="*">Cleared</option><option value="!">Pending</option><option value="u">Not cleared</option>
@@ -278,12 +268,12 @@
 {#if queryError}<p class="qerr neg" role="alert">{queryError}</p>{/if}
 
 {#if !app.revision && app.engineStatus !== 'error'}
-  <div class="list" aria-busy="true" aria-label="Loading transactions">
-    {#each Array(8) as _, i (i)}<div class="sk"><div class="skeleton" style="width:55%;height:14px"></div><div class="skeleton" style="width:20%;height:14px"></div></div>{/each}
+  <div aria-busy="true" aria-label="Loading transactions">
     <p class="hint muted">{app.engineStatus === 'starting' ? 'Starting hledger in your browser…' : 'Reading your journal…'}</p>
+    <div class="panel">{#each Array(7) as _, i (i)}<div class="sk"><div class="skeleton tile"></div><div class="skeleton" style="flex:1;height:16px"></div><div class="skeleton" style="width:20%;height:16px"></div></div>{/each}</div>
   </div>
 {:else if filtered.length === 0}
-  <div class="empty">
+  <div class="empty panel">
     {#if (app.stats?.transactions ?? 0) === 0}
       <p>Nothing here yet.</p>
       <div class="row-btns">
@@ -297,34 +287,33 @@
   </div>
 {:else}
   <p class="sr-only" aria-live="polite">{filtered.length} transaction{filtered.length === 1 ? '' : 's'}</p>
-  <div class="list">
-    {#each groups as g (g.month)}
+  <div class="all">
+    {#each groups as g, n (g.month)}
       {@const m = months.get(g.month)}
       <section aria-labelledby="m-{g.month}">
-        <header class="month">
-          <h2 id="m-{g.month}">{monthName(g.month)}</h2>
-          {#if m && !partial(g.month) && !(m.in.isZero() && m.out.isZero())}<p class="num">in {money(m.in.toString())} &nbsp;out {money(m.out.toString())}</p>{/if}
+        <header class="month" class:sr-only={n === 0 && !!sums?.of}>
+          <h2 id="m-{g.month}">{monthOnly(g.month)}</h2>
+          {#if m && !partial(g.month) && !(m.in.isZero() && m.out.isZero())}<p class="num">{money(m.out.toString())} out, {money(m.in.toString())} in</p>{/if}
         </header>
-        <ul>
-          {#each g.rows as { t, first } (t.index + ':' + (t.source?.file ?? 'gen') + t.date)}
-            {@const h = headline(t)}
-            {@const d = splitDescription(t.description)}
-            {@const day = dayParts(t.date)}
-            <li>
-              {#if sel.active}
-                <label class="row pick" class:on={sel.has(t)}>
-                  <input type="checkbox" checked={sel.has(t)} disabled={!pickable(t)} onchange={() => sel.toggle(t)} aria-label="Select {d.payee || 'transaction'}, {t.date}" />
-                  {@render rowBody(t, h, d)}
-                </label>
-              {:else}
-                <button type="button" class="row" onclick={() => editor.show(t)}>
-                  <span class="day"><span class="sr-only">{t.date}</span>{#if first}<span aria-hidden="true"><strong class="num">{day.day}</strong>{day.weekday}</span>{/if}</span>
-                  {@render rowBody(t, h, d)}
-                </button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
+        {#each g.days as day (day.date)}
+          <h3 class="day">{#if day.date === today}<strong>Today</strong>,{' '}{:else if day.date === yesterday}<strong>Yesterday</strong>,{' '}{/if}<span class:plain={day.date !== today && day.date !== yesterday}>{longDay(day.date)}</span></h3>
+          <ul>
+            {#each day.rows as t (t.index + ':' + (t.source?.file ?? 'gen') + t.date)}
+              {@const h = head(t)}
+              {@const d = splitDescription(t.description)}
+              <li>
+                {#if sel.active}
+                  <label class="row pick" class:on={sel.has(t)}>
+                    <input type="checkbox" checked={sel.has(t)} disabled={!pickable(t)} onchange={() => sel.toggle(t)} aria-label="Select {d.payee || 'transaction'}, {t.date}" />
+                    <EntryRow {t} {h} {main} title={d.payee} sub={sub(d.note, h)} />
+                  </label>
+                {:else}
+                  <button type="button" class="row" class:on={ui.dock && editor.detailOpen && editor.detail?.index === t.index && !t.generated} onclick={() => editor.show(t)}><EntryRow {t} {h} {main} title={d.payee} sub={sub(d.note, h)} /></button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/each}
       </section>
     {/each}
     <div bind:this={sentinel} aria-hidden="true"></div>
@@ -335,60 +324,63 @@
 {/if}
 {#if sel.active && app.revision}<BulkBar {sel} shown={filtered} hidden={sel.size - pickedShown} />{/if}
 
-{#snippet rowBody(t: Txn, h: Head, d: { payee: string; note: string })}
-  <span class="main">
-    <span class="title">{d.payee || '(no description)'}</span>
-    <span class="sub">
-      {#if listMark(t, app.onStatement) === '!'}<mark>Pending</mark>{/if}
-      {#if t.generated}<mark>Upcoming</mark>{/if}
-      {subline(d.note, h.where)}
-    </span>
-  </span>
-  <span class="amt {h.kind}"><Money value={h.amount} signed={h.kind === 'in'} plain={main} /></span>
-{/snippet}
-
 <style>
-  .search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding-left: 11px; margin: 4px 0; min-width: 0; }
-  .search:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
+  .hero { margin: -14px calc(-1 * var(--gutter)) 0; padding: 4px 20px 16px; background: var(--ink); color: var(--on-ink); --focus: var(--hi); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .search { display: flex; align-items: center; gap: 8px; background: var(--surface); color: var(--text); border: 1px solid transparent; border-radius: var(--radius); padding-left: 12px; min-width: 0; }
+  .search:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
   .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; min-height: var(--tap); }
   .search input::-webkit-search-cancel-button { display: none; }
-  .hint, .qerr { font-size: var(--fs-s); padding: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; padding-bottom: 6px; }
-  .end { margin-left: auto; }
-  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; align-items: end; padding: 6px 0 14px; max-width: 44rem; }
+  .search .icon-btn { color: var(--text); }
+  .hint, .qerr { font-size: var(--fs-s); padding: 6px 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .hero .hint { padding: 0; color: var(--on-ink-2); }
+  .sums { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 0; }
+  .sums dt { font-size: var(--fs-s); color: var(--on-ink-2); }
+  .sums dd { margin: 0; font-size: 1.75rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .hero :global(.controls :is(.chip, select)) { background-color: var(--ink-2); border-color: transparent; color: var(--on-ink); }
+  .hero :global(.controls .chip[aria-pressed='true']) { background: var(--on-ink); color: var(--ink); }
+  .hero :global(.dates span) { color: var(--on-ink-2); }
+  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; align-items: end; margin-top: 12px; max-width: 44rem; }
   .check { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: var(--tap); font-size: var(--fs-s); }
-  .month {
-    position: sticky; top: calc(54px + var(--safe-t)); z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px;
-    padding: 8px 0 6px; background: var(--bg); border-bottom: 1.5px solid var(--rule); font-size: var(--fs-xs);
-  }
-  .month h2 { font-size: var(--fs-xs); }
-  .month p { color: var(--text-3); }
-  section + section { padding-top: 14px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { border-bottom: 1px solid var(--border); }
-  .row {
-    width: 100%; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto; align-items: start; gap: 8px;
-    padding: 10px 0 9px; border: 0; background: none; text-align: left; min-height: 56px; font-weight: 400;
-  }
+  .month { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; padding: 26px 4px 0; }
+  .month p { color: var(--text-3); font-size: var(--fs-s); }
+  .day { position: sticky; top: calc(54px + var(--safe-t)); z-index: 1; padding: 14px 4px 6px; background: var(--bg); font-size: var(--fs-s); font-weight: 400; color: var(--text-3); }
+  .day strong, .plain { color: var(--text); font-weight: 600; }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r-l); overflow: hidden; }
+  li + li .row::before { content: ''; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--border); }
+  .row { position: relative; width: 100%; display: block; padding: 11px 16px; border: 0; background: none; text-align: left; font-weight: 400; }
   .row:hover { background: var(--surface-2); }
-  .day { font-size: 0.75rem; color: var(--text-3); }
-  .day strong { display: block; font-size: var(--fs-l); line-height: 1.2; color: var(--text); }
-  .pick { cursor: pointer; }
-  .pick.on { background: var(--warn-soft); }
-  .pick input { width: 22px; height: 22px; margin: 8px 4px; }
-  .main { display: grid; min-width: 0; gap: 1px; }
-  .title { overflow-wrap: anywhere; }
-  .sub { font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
-  .amt { max-width: 11rem; }
-  .amt.in { color: var(--pos); font-weight: 600; }
-  .amt.move { color: var(--text-3); }
+  .row:focus-visible { outline-offset: -3px; border-radius: var(--r-l); }
+  .row.on { background: var(--sel); }
+  .pick { cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+  .pick input { width: 22px; height: 22px; }
   .older { display: flex; justify-content: center; padding: 14px; }
-  .empty { display: grid; justify-items: start; gap: 12px; padding: 28px 0; border-top: 1.5px solid var(--rule); }
+  .empty { display: grid; justify-items: start; gap: 12px; margin-top: 14px; padding-block: 22px; }
   .row-btns { display: flex; flex-wrap: wrap; gap: 10px; }
-  .sk { display: flex; justify-content: space-between; padding: 20px 0; border-bottom: 1px solid var(--border); }
+  .sk { display: flex; align-items: center; gap: 12px; padding: 11px 0; }
+  .tile { width: 40px; height: 40px; }
   @media (min-width: 960px) {
-    .month { top: 62px; }
-    .search { max-width: 34rem; }
-    .row { grid-template-columns: 3.2rem minmax(0, 1fr) auto; padding-inline: 4px; }
+    .hero { margin: 0; padding: 0 0 4px; background: none; color: inherit; --focus: inherit; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+    .search { flex: 1 1 14rem; max-width: 26rem; border-color: var(--border-strong); }
+    .search input { min-height: 38px; }
+    .search .icon-btn { width: 38px; height: 38px; }
+    .hero .hint { flex: 1 1 100%; order: 3; color: var(--text-3); }
+    .hero :global(.controls :is(.chip, select)) { background-color: var(--surface); border-color: var(--border-2); color: var(--text); }
+    .hero :global(.controls .chip[aria-pressed='true']) { background: var(--accent); color: var(--accent-text); }
+    .hero :global(.dates span) { color: var(--text-2); }
+    .sums { order: 2; margin-left: auto; gap: 14px; }
+    .sums div { display: flex; gap: 6px; font-size: var(--fs-s); }
+    .sums dt { color: var(--text-3); }
+    .sums dd { font-size: inherit; line-height: inherit; }
+    .came dd { color: var(--pos); }
+    .day { top: 64px; }
+    .all { container-type: inline-size; }
+    .row { padding-block: 8px; }
+    /* Room for everything on one line. */
+    @container (min-width: 520px) {
+      .row :global(.er) { grid-template-columns: auto minmax(0, 1fr) minmax(7rem, auto); }
+      .row :global(.main) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: center; gap: 12px; }
+      .row :global(.sym) { --s: 34px !important; }
+    }
   }
 </style>

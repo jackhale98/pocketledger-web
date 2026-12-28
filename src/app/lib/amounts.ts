@@ -108,6 +108,15 @@ export function toJournalNumber(q: string, style?: AmountStyle): string {
   return style?.decimalMark === ',' ? q.replace('.', ',') : q;
 }
 
+/** "12.5" with the zeros that were typed: "12,50" is written as 12.50 even in a currency the journal hasn't seen. */
+export function withTypedZeros(quantity: string, raw: string): string {
+  const typed = /\d[.,](\d+)\D*$/.exec(raw)?.[1] ?? '';
+  const [whole, fraction = ''] = quantity.split('.') as [string, string?];
+  // Three digits after a mark may be thousands.
+  if (typed.length <= fraction.length || typed.length === 3 || typed.replace(/0+$/, '') !== fraction || /[+*/()=]|\d-/.test(raw)) return quantity;
+  return `${whole}.${typed}`;
+}
+
 export interface BalanceLine {
   quantity: string | null;
   commodity: string;

@@ -73,7 +73,7 @@
 {/if}
 
 <style>
-  .miss { margin: 14px 0; border-top: 1.5px solid var(--rule); padding-top: 10px; }
+  .miss { margin: 14px 0; border-top: 1px solid var(--border-2); padding-top: 10px; }
   h2 { font-size: var(--fs); }
   ul { list-style: none; margin: 8px 0 0; padding: 0; }
   li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }

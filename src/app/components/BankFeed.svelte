@@ -294,7 +294,7 @@
           {#each openings as o (o.account)}
             <li class:off={noOpening.has(o.account)}>
               <label class="tick"><input type="checkbox" checked={!noOpening.has(o.account)} onchange={() => (noOpening = flip(noOpening, o.account))} aria-label="Add the opening balance of {app.short(o.account)}" /></label>
-              <span class="desc">{app.short(o.account)}<small class="muted">Opening balance, {humanDate(openingDay)}</small></span>
+              <span class="desc"><span class="nm">{app.short(o.account)}</span><small class="muted">Opening balance, {humanDate(openingDay)}</small></span>
               <span class="amt"><Money value={money(o.commodity, o.quantity)} color /></span>
             </li>
           {/each}
@@ -309,7 +309,7 @@
       {#if standing.length}
         <ul class="standing" aria-label="Balances at the bank">
           {#each standing as s (s.account)}
-            <li><span>{app.short(s.account)}<small class="muted">{#if s.off == null}{waiting ? 'Will match the bank once these are in' : 'Matches the bank'}{:else}Your journal {waiting ? 'will have' : 'has'} <Money value={money(s.commodity, s.off.replace('-', ''))} /> {s.off.startsWith('-') ? 'less' : 'more'} than the bank{#if !waiting}. <a href="{href('reconcile')}?account={encodeURIComponent(s.account)}">Reconcile</a>{/if}{/if}</small></span><Money value={money(s.commodity, s.bank.balance)} /></li>
+            <li><span><span class="nm">{app.short(s.account)}</span><small class="muted">{#if s.off == null}{waiting ? 'Will match the bank once these are in' : 'Matches the bank'}{:else}Your journal {waiting ? 'will have' : 'has'} <Money value={money(s.commodity, s.off.replace('-', ''))} /> {s.off.startsWith('-') ? 'less' : 'more'} than the bank{#if !waiting}. <a href="{href('reconcile')}?account={encodeURIComponent(s.account)}">Reconcile</a>{/if}{/if}</small></span><Money value={money(s.commodity, s.bank.balance)} /></li>
           {/each}
         </ul>
       {/if}
@@ -341,7 +341,7 @@
   /* In reach however long the list is. */
   .finish {
     position: sticky; z-index: 5; bottom: calc(var(--nav-h) + var(--safe-b)); margin: 0 calc(-1 * var(--gutter)); padding: 10px var(--gutter);
-    background: var(--bg); border-top: 1.5px solid var(--rule);
+    background: var(--bg); border-top: 1px solid var(--border-2);
   }
   @media (min-width: 960px) { .finish { bottom: 0; margin-inline: 0; padding-inline: 0; } }
   .standing { max-width: 36rem; margin-top: 10px; }

@@ -182,7 +182,7 @@
   .bulk {
     position: sticky; z-index: 5; bottom: calc(var(--nav-h) + var(--safe-b));
     margin: 12px calc(-1 * var(--gutter)) 0; padding: 10px var(--gutter); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between;
-    background: var(--bg); border-top: 1.5px solid var(--rule);
+    background: var(--bg); border-top: 1px solid var(--border-2);
   }
   .count { font-size: var(--fs-s); }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; }

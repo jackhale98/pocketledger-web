@@ -200,12 +200,12 @@
   .hero :global(.money) { text-align: left; }
   .sm { font-size: var(--fs-s); }
   .xs, small { font-size: var(--fs-xs); }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   table { width: 100%; max-width: 34rem; border-collapse: collapse; }
   th { text-align: left; font-weight: inherit; }
   td { text-align: right; padding-left: 14px; }
   th, td { padding-block: 8px; border-bottom: 1px solid var(--border); }
-  .total th, .total td { border-bottom: 3px double var(--rule); border-top: 1px solid var(--rule); }
+  .total th, .total td { border-bottom: 3px double var(--border-strong); border-top: 1px solid var(--border-2); }
   details { max-width: 34rem; padding-top: 6px; }
   summary { cursor: pointer; font-size: var(--fs-s); min-height: 36px; padding: 6px 0; }
   ul { list-style: none; margin: 0 0 14px; padding: 0; border-top: 1px solid var(--border); }

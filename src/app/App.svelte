@@ -14,54 +14,48 @@
   import TxnEditor from './components/TxnEditor.svelte';
   import TxnDetail from './components/TxnDetail.svelte';
   import VaultSwitcher from './components/VaultSwitcher.svelte';
+  import HomeView from './views/HomeView.svelte';
   import TransactionsView from './views/TransactionsView.svelte';
   import AccountsView from './views/AccountsView.svelte';
   import RegisterView from './views/RegisterView.svelte';
-  import ReportsView from './views/ReportsView.svelte';
-  import StatementsView from './views/StatementsView.svelte';
   import BudgetView from './views/BudgetView.svelte';
   import MoreView from './views/MoreView.svelte';
-  import ReconcileView from './views/ReconcileView.svelte';
-  import CloseYearView from './views/CloseYearView.svelte';
-  import ConsoleView from './views/ConsoleView.svelte';
-  import CheckView from './views/CheckView.svelte';
-  import FilesView from './views/FilesView.svelte';
   import { startPwa } from '$lib/pwa/register';
   import { startSync, syncState, allowFolder } from './state/sync.svelte';
   import { bank, startBank } from './state/bank.svelte';
 
+  /** The pages people use every day; Reports has no room in the phone's bar and is reached from Home there. */
   const NAV = [
+    { view: 'home', label: 'Home', icon: 'home' },
     { view: 'transactions', label: 'Transactions', icon: 'list' },
+    { view: 'budget', label: 'Budget', icon: 'target' },
     { view: 'accounts', label: 'Accounts', icon: 'wallet' },
-    { view: 'budget', label: 'Budget', icon: 'bars' },
     { view: 'reports', label: 'Reports', icon: 'trend' },
   ] as const;
-  const SECONDARY = [
-    { view: 'sync', label: 'Sync', icon: 'sync' },
-    { view: 'statements', label: 'Statements', icon: 'scale' },
-    { view: 'recurring', label: 'Recurring rules', icon: 'repeat' },
+  const UPKEEP = [
     { view: 'import', label: 'Import', icon: 'upload' },
-    { view: 'reconcile', label: 'Reconcile', icon: 'check-circle' },
-    { view: 'close', label: 'Close year', icon: 'calendar' },
-    { view: 'files', label: 'Files', icon: 'file' },
-    { view: 'check', label: 'Check', icon: 'shield' },
-    { view: 'console', label: 'Console', icon: 'terminal' },
-    { view: 'settings', label: 'Settings', icon: 'settings' },
+    { view: 'reconcile', label: 'Reconcile', icon: 'check' },
+    { view: 'recurring', label: 'Recurring', icon: 'repeat' },
+    { view: 'more', label: 'Journal and tools', icon: 'book' },
   ] as const;
-
+  const TITLES: Record<string, string> = {
+    ...Object.fromEntries([...NAV, ...UPKEEP].map((n) => [n.view, n.label])),
+    recurring: 'Recurring', statements: 'Statements', close: 'Close year', files: 'Files', check: 'Check', console: 'Console', sync: 'Sync', settings: 'Settings', more: 'More',
+  };
   const REPORTS: Record<string, string> = { table: 'Table', account: 'One account', investments: 'Investments', forecast: 'Forecast', prices: 'Prices', stats: 'Statistics' };
+  const TOOLS = ['files', 'check', 'console', 'close'];
 
   const view = $derived(router.route.view);
-  /** A page inside a section: it gets a way back. */
-  const inner = $derived(view === 'account' || view === 'statements' || (view === 'reports' && !!REPORTS[router.route.param]));
-  const moreActive = $derived(['more', ...SECONDARY.map((s) => s.view)].includes(view as never));
-  const title = $derived(
-    view === 'account'
-      ? app.short(router.route.param)
-      : view === 'reports' && REPORTS[router.route.param]
-      ? REPORTS[router.route.param]!
-      : ([...NAV, ...SECONDARY, { view: 'more', label: 'More' }].find((n) => n.view === view)?.label ?? 'PocketLedger'),
-  );
+  /** A page inside another: the way back. */
+  const parent = $derived(view === 'account' ? 'accounts' : view === 'statements' || (view === 'reports' && !!REPORTS[router.route.param]) ? 'reports' : TOOLS.includes(view) ? 'more' : '');
+  /** On a phone these are inside another page too; the sidebar shows them on their own. */
+  const phoneParent = $derived(view === 'reports' ? 'home' : ['import', 'reconcile', 'recurring', 'sync', 'settings'].includes(view) ? 'more' : '');
+  const title = $derived(view === 'account' ? app.label(router.route.param) : ((view === 'reports' && REPORTS[router.route.param]) || TITLES[view] || 'Home'));
+  const current = (v: string) => (view === v || (v === 'accounts' && view === 'account') || (v === 'reports' && view === 'statements') || (v === 'more' && TOOLS.includes(view)) || (v === 'home' && !TITLES[view] && view !== 'account') ? 'page' : undefined);
+  /** These pages draw their own panels; every other page is one. */
+  const open = $derived(['home', 'transactions', 'accounts', 'account', 'budget', 'more'].includes(view) || !TITLES[view]);
+  /** A form or an entry is open beside the page. */
+  const beside = $derived(ui.dock && (editor.open || editor.detailOpen));
   /** The journal is kept somewhere else too, so the way to Sync is on every page. */
   const synced = $derived(!!app.vault?.remote || syncState.stuck);
 
@@ -123,23 +117,18 @@
 
 <a class="skip" href="#main" onclick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>Skip to content</a>
 <div class="shell">
-  <aside class="sidebar" aria-label="Main navigation">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="3" fill="var(--accent)" /><path d="M8 9h16M8 15h16" stroke="var(--accent-text)" stroke-width="2.4" /><path d="M8 21.5h16M8 25h16" stroke="var(--hi)" stroke-width="1.8" /></svg>
-      <span>PocketLedger</span>
-    </div>
+  <aside class="sidebar ink" aria-label="Main navigation">
     <VaultSwitcher />
-    <button class="btn primary add" type="button" onclick={() => editor.openNew()} disabled={!app.ready || app.readOnly}>
-      <Icon name="plus" /> New transaction
+    <button class="btn add" type="button" onclick={() => editor.openNew()} disabled={!app.ready || app.readOnly}>
+      <Icon name="plus" size={18} /> New transaction
     </button>
     <nav aria-label="Pages">
-      {#each NAV as n (n.view)}
-        <a href={href(n.view)} aria-current={view === n.view || (n.view === 'accounts' && view === 'account') ? 'page' : undefined}><span>{n.label}</span></a>
-      {/each}
-      <div class="sep" role="separator"></div>
-      {#each SECONDARY as n (n.view)}
-        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><span>{n.label}</span>{#if n.view === 'import' && bank.rows.length}<mark class="count">{bank.rows.length} new</mark>{/if}{#if n.view === 'sync'}<span class="count"><SyncNote short /></span>{/if}</a>
-      {/each}
+      {#each NAV as n (n.view)}{@render link(n)}{/each}
+      <p class="cap" id="upkeep">Upkeep</p>
+      {#each UPKEEP as n (n.view)}{@render link(n)}{/each}
+      <span class="gap"></span>
+      {@render link({ view: 'sync', label: 'Sync', icon: syncState.git ? 'git' : 'sync' })}
+      {@render link({ view: 'settings', label: 'Settings', icon: 'settings' })}
     </nav>
     <div class="engine-foot">
       {#if app.engineStatus === 'starting'}Starting hledger…
@@ -148,10 +137,10 @@
     </div>
   </aside>
 
-  <div class="main-col">
-    <header class="topbar">
-      {#if inner}<button class="icon-btn back" type="button" onclick={() => router.back(view === 'account' ? 'accounts' : 'reports')} aria-label="Back"><Icon name="chevron-left" size={24} /></button>{/if}
-      <h1 title={view === 'account' ? router.route.param : undefined}>{title}</h1>
+  <div class="main-col" class:beside>
+    <header class="topbar ink">
+      {#if parent || phoneParent}<button class="icon-btn back" class:mobile-only={!parent} type="button" onclick={() => router.back(parent || phoneParent)} aria-label="Back"><Icon name="chevron-left" size={24} /></button>{/if}
+      <h1 title={view === 'account' ? router.route.param : undefined}>{#if view === 'more'}<span class="mobile-only">{title}</span><span class="wide-only">Journal and tools</span>{:else}{title}{/if}</h1>
       <div class="top-actions">
         {#if app.loading}<span class="updating" role="status">Updating…</span>{/if}
         {#if app.undoStack.length}
@@ -164,7 +153,7 @@
         {/if}
         <button class="icon-btn" type="button" onclick={search} aria-label="Search transactions" title="Search (/)"><Icon name="search" /></button>
         <button class="icon-btn" type="button" aria-pressed={settings.v.hideAmounts} onclick={() => settings.set('hideAmounts', !settings.v.hideAmounts)} aria-label={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'} title={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'}><Icon name={settings.v.hideAmounts ? 'eye-off' : 'eye'} /></button>
-        <a class="icon-btn mobile-only" href={href('more')} aria-current={moreActive ? 'page' : undefined} aria-label="More"><Icon name="more" /></a>
+        <a class="icon-btn mobile-only" href={href('more')} aria-current={view === 'more' ? 'page' : undefined} aria-label="More"><Icon name="more" /></a>
       </div>
     </header>
 
@@ -203,7 +192,7 @@
       </div>
     {/if}
 
-    {#if view === 'transactions' && bank.rows.length && !app.readOnly}
+    {#if ['home', 'transactions'].includes(view) && bank.rows.length && !app.readOnly}
       <div class="banner bank" role="status"><a href={href('import')}>{bank.rows.length} new from your bank</a></div>
     {/if}
 
@@ -224,40 +213,49 @@
           <MissingFiles errors={app.loadErrors} />
           <ErrorPanel title="The latest change could not be read; showing the last good version" errors={app.loadErrors} compact />
         {/if}
-        {#if view === 'transactions'}<TransactionsView />
-        {:else if view === 'accounts'}<AccountsView />
-        {:else if view === 'account'}<RegisterView account={router.route.param} />
-        {:else if view === 'reports'}<ReportsView page={router.route.param || 'overview'} />
-        {:else if view === 'recurring'}<ReportsView page="forecast" rulesFirst />
-        {:else if view === 'statements'}<StatementsView />
-        {:else if view === 'budget'}<BudgetView />
-        {:else if view === 'import'}{@render later(import('./views/ImportView.svelte'))}
-        {:else if view === 'reconcile'}<ReconcileView />
-        {:else if view === 'close'}<CloseYearView />
-        {:else if view === 'console'}<ConsoleView />
-        {:else if view === 'check'}<CheckView />
-        {:else if view === 'files'}<FilesView />
-        {:else if view === 'sync'}{@render later(import('./views/SyncView.svelte'))}
-        {:else if view === 'settings'}{@render later(import('./views/SettingsView.svelte'))}
-        {:else if view === 'more'}<MoreView items={SECONDARY} />
-        {:else}<TransactionsView />{/if}
+        {#if open}
+          {#if view === 'transactions'}<TransactionsView />
+          {:else if view === 'accounts'}<AccountsView />
+          {:else if view === 'account'}<RegisterView account={router.route.param} />
+          {:else if view === 'budget'}<BudgetView />
+          {:else if view === 'more'}<MoreView />
+          {:else}<HomeView />{/if}
+        {:else}
+          <div class="panel page">
+            {#if view === 'reports'}{@render later(import('./views/ReportsView.svelte'), { page: router.route.param || 'overview' })}
+            {:else if view === 'recurring'}{@render later(import('./views/ReportsView.svelte'), { page: 'forecast', rulesFirst: true })}
+            {:else if view === 'statements'}{@render later(import('./views/StatementsView.svelte'))}
+            {:else if view === 'import'}{@render later(import('./views/ImportView.svelte'))}
+            {:else if view === 'reconcile'}{@render later(import('./views/ReconcileView.svelte'))}
+            {:else if view === 'close'}{@render later(import('./views/CloseYearView.svelte'))}
+            {:else if view === 'console'}{@render later(import('./views/ConsoleView.svelte'))}
+            {:else if view === 'check'}{@render later(import('./views/CheckView.svelte'))}
+            {:else if view === 'files'}{@render later(import('./views/FilesView.svelte'))}
+            {:else if view === 'sync'}{@render later(import('./views/SyncView.svelte'))}
+            {:else}{@render later(import('./views/SettingsView.svelte'))}{/if}
+          </div>
+        {/if}
       {/if}
     </main>
   </div>
 
   <nav class="tabbar" aria-label="Main navigation">
-    {#each NAV as n, i (n.view)}
+    {#each NAV.slice(0, 4) as n, i (n.view)}
       {#if i === 2}
         <button class="plus" type="button" onclick={() => editor.openNew()} disabled={!app.ready || app.readOnly} aria-label="New transaction"><Icon name="plus" size={26} /></button>
       {/if}
-      <a href={href(n.view)} aria-current={view === n.view || (n.view === 'accounts' && view === 'account') ? 'page' : undefined}><Icon name={n.icon} size={22} stroke={1.7} /><span>{n.label}</span></a>
+      <a href={href(n.view)} aria-current={current(n.view)}><Icon name={n.icon} size={22} stroke={1.8} /><span>{n.label}</span></a>
     {/each}
   </nav>
 </div>
 
+{#snippet link(n: { view: string; label: string; icon: string })}
+  <a href={href(n.view)} aria-current={current(n.view)}><Icon name={n.icon} size={18} stroke={1.8} /><span>{n.label}</span>{#if n.view === 'import' && bank.rows.length}<mark class="count">{bank.rows.length} new</mark>{/if}{#if n.view === 'sync'}<span class="count"><SyncNote short /></span>{/if}</a>
+{/snippet}
+
 <!-- Pages most visits don't need load when opened. -->
-{#snippet later(loading: Promise<{ default: Component }>)}
-  {#await loading}<div class="skeleton" style="height:200px"></div>{:then page}<page.default />{:catch}<p>This page could not be loaded. Check your connection and open it again.</p>{/await}
+{#snippet later(loading: Promise<{ default: Component<any> }>, props: Record<string, unknown> = {})}
+  {#await loading}<div class="skeleton" style="height:200px"></div>{:then page}<page.default {...props} />{:catch}<p>This page could not be loaded. Check your connection and open it again.</p>{/await}
 {/snippet}
 
 <TxnEditor />
@@ -266,47 +264,48 @@
 <Toasts />
 
 <style>
-  .skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--bg); border: 1.5px solid var(--rule); padding: 8px 12px; }
+  .skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--surface); border: 1.5px solid var(--text); border-radius: var(--radius); padding: 8px 12px; }
   .skip:focus { left: 8px; }
   .shell { min-height: 100dvh; display: flex; }
   .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .ink { background: var(--ink); color: var(--on-ink); --focus: var(--hi); }
+  .ink :global(.icon-btn) { color: inherit; }
+  .ink :global(.icon-btn:hover), .ink :global(.icon-btn[aria-current]) { background: var(--ink-2); }
   .topbar {
     position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 4px;
-    padding: calc(6px + var(--safe-t)) 8px 4px var(--gutter); min-height: 54px; background: var(--bg);
+    padding: calc(6px + var(--safe-t)) 6px 4px 20px; min-height: 54px;
   }
   .topbar h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .back { margin-left: -12px; }
+  .back { margin-left: -14px; }
   .top-actions { display: flex; align-items: center; }
   .top-actions a { position: relative; text-decoration: none; }
-  .flag { position: absolute; bottom: 4px; right: -2px; box-shadow: 0 0 0 2px var(--bg); min-width: 17px; padding: 0 4px; background: var(--hi); color: var(--hi-text); font-size: 0.6875rem; font-weight: 600; line-height: 17px; text-align: center; border-radius: var(--radius); }
-  .updating { font-size: var(--fs-xs); color: var(--text-3); margin-right: 6px; }
-  main { flex: 1; padding: 6px var(--gutter) calc(var(--nav-h) + 32px + var(--safe-b)); width: 100%; max-width: 1080px; outline: none; }
-  .banner { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 8px var(--gutter); font-size: var(--fs-s); }
-  .banner.demo { background: var(--surface-2); color: var(--text-2); }
-  .banner.demo a { font-weight: 600; color: var(--text); }
-  .banner.bank { background: var(--surface-2); }
-  .banner.bank a { font-weight: 600; color: var(--text); }
+  .flag { position: absolute; bottom: 4px; right: -2px; box-shadow: 0 0 0 2px var(--ink); min-width: 17px; padding: 0 4px; background: var(--hi); color: var(--hi-text); font-size: 0.6875rem; font-weight: 600; line-height: 17px; text-align: center; border-radius: var(--r-s); }
+  .updating { font-size: var(--fs-xs); margin-right: 6px; }
+  main { flex: 1; padding: 14px var(--gutter) calc(var(--nav-h) + 24px + var(--safe-b)); width: 100%; max-width: 1180px; outline: none; }
+  .banner { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 8px 20px; font-size: var(--fs-s); }
+  .banner.demo, .banner.bank { background: var(--ink-2); color: var(--on-ink); }
+  .banner a { font-weight: 600; }
   .banner.warn { background: var(--hi); color: var(--hi-text); }
   .banner.err { background: var(--neg-soft); color: var(--neg); }
   .recover { font-size: var(--fs-s); color: var(--text-2); }
 
   .sidebar, .wide-only { display: none; }
   .tabbar {
-    position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center;
-    height: calc(var(--nav-h) + var(--safe-b)); padding: 0 2px var(--safe-b); background: var(--bg); border-top: 1.5px solid var(--rule);
+    position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) auto minmax(0, 1.1fr) minmax(0, 1.2fr); align-items: center;
+    height: calc(var(--nav-h) + var(--safe-b)); padding: 0 2px var(--safe-b); background: var(--surface); border-top: 1px solid var(--border);
   }
   .tabbar a {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 100%; min-width: 0;
     color: var(--text-3); text-decoration: none; font-size: 0.75rem;
   }
   .tabbar span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
-  .tabbar a[aria-current='page'] { color: var(--text); font-weight: 600; }
-  a[aria-current='page'] > span:not(.flag, .count) { background: linear-gradient(var(--hi), var(--hi)) 0 100% / 100% 0.5em no-repeat; }
-  :global(:root[data-theme='dark']) a[aria-current='page'] > span:not(.flag, .count) { background-size: 100% 2px; }
+  .tabbar a[aria-current='page'] { color: var(--text); font-weight: 600; letter-spacing: -0.02em; }
+  .tabbar a[aria-current='page'] > span { background: linear-gradient(var(--hi), var(--hi)) 0 100% / 100% 0.45em no-repeat; }
+  :global(:root[data-theme='dark']) .tabbar a[aria-current='page'] > span { background-size: 100% 2px; }
   @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) a[aria-current='page'] > span:not(.flag, .count) { background-size: 100% 2px; }
+    :global(:root:not([data-theme='light'])) .tabbar a[aria-current='page'] > span { background-size: 100% 2px; }
   }
-  .plus { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
+  .plus { justify-self: center; width: 54px; height: 54px; border: 0; border-radius: 16px; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
   .plus:disabled { opacity: 0.45; }
 
   /* Up to five icons next to a title. */
@@ -314,7 +313,8 @@
     .top-actions > :global(.icon-btn) { width: 38px; min-width: 0; }
   }
   @media (max-width: 359px) {
-    .tabbar a { font-size: 0.6875rem; letter-spacing: -0.02em; }
+    .tabbar a { font-size: 0.65rem; letter-spacing: -0.03em; }
+    .topbar { padding-left: 16px; }
     .topbar h1 { font-size: var(--fs-l); }
     .top-actions > :global(.icon-btn) { width: 36px; }
   }
@@ -322,26 +322,30 @@
   @media (min-width: 960px) {
     .tabbar, .mobile-only { display: none; }
     .wide-only { display: inline-grid; }
-    main { padding: 8px 32px 48px; }
-    .topbar { padding: 14px 28px 4px 32px; }
-    .banner { padding-inline: 32px; }
-    .sidebar {
-      display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; height: 100dvh; width: 236px; flex: none;
-      padding: 18px 16px; border-right: 1.5px solid var(--rule);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: var(--fs-l); padding: 0 4px; }
-    .add { width: 100%; }
-    .sidebar nav { display: grid; overflow: auto; }
-    .count { margin-left: auto; align-self: center; font-size: var(--fs-xs); }
-    .sidebar nav a { display: flex; padding: 7px 4px; color: var(--text-2); text-decoration: none; font-size: var(--fs); }
-    .sidebar nav a:hover { color: var(--text); text-decoration: underline; }
-    .sidebar nav a[aria-current='page'] { font-weight: 600; color: var(--text); }
-    .sep { height: 1px; background: var(--border); margin: 8px 4px; }
+    main { padding: 12px 28px 40px; }
+    .topbar { padding: 12px 20px 8px 28px; background: var(--page); color: var(--text); --focus: inherit; }
+    .topbar.ink :global(.icon-btn:hover) { background: var(--surface-3); }
+    .banner { margin: 2px 28px 0; border-radius: var(--radius); padding-inline: 14px; }
+    .banner.demo, .banner.bank { background: var(--surface-3); color: var(--text); }
+    .page { padding: 18px 22px 24px; }
+    .beside { padding-right: 420px; }
+    .sidebar { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; height: 100dvh; width: 224px; flex: none; padding: 16px 14px 14px; }
+    .add { width: 100%; border: 0; background: var(--on-ink); color: #17335f; }
+    .add:hover { background: #e3eaf7; }
+    .sidebar nav { flex: 1; display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; }
+    .gap { flex: 1; min-height: 8px; }
+    .cap { font-size: var(--fs-xs); color: var(--on-ink-2); padding: 12px 10px 4px; }
+    .count { margin-left: auto; font-size: var(--fs-xs); color: var(--on-ink-2); }
+    .sidebar nav a { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 10px; border-radius: var(--radius); color: var(--on-ink); text-decoration: none; font-size: var(--fs-s); flex: none; }
+    .sidebar nav a:hover { background: var(--ink-2); }
+    .sidebar nav a[aria-current='page'] { background: var(--ink-2); font-weight: 600; }
+    .sidebar nav a[aria-current='page'] > :global(svg) { color: var(--hi); }
+    .engine-foot { font-size: var(--fs-xs); color: var(--on-ink-2); padding: 0 10px; }
     @media (max-height: 780px) {
       /* Room for every page on a laptop. */
-      .sidebar { gap: 10px; padding-block: 14px; }
-      .sidebar nav a { padding-block: 4px; }
+      .sidebar { gap: 8px; padding-block: 10px; }
+      .sidebar nav a { min-height: 34px; padding-block: 2px; }
+      .cap { padding-top: 8px; }
     }
-    .engine-foot { margin-top: auto; font-size: var(--fs-xs); color: var(--text-3); padding: 0 4px; }
   }
 </style>

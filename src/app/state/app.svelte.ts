@@ -6,7 +6,7 @@
 // by hledger, and written only if nothing changed meanwhile; otherwise it is
 // replayed again. hledger's errors go back to the form, which keeps its draft.
 
-import type { AccountInfo, CommodityInfo, Engine, EngineError, JournalStats, Txn, VaultSnapshot } from '$lib/contracts/engine';
+import type { AccountInfo, AccountType, CommodityInfo, Engine, EngineError, JournalStats, Txn, VaultSnapshot } from '$lib/contracts/engine';
 import type { Patch, TxnDraft } from '$lib/contracts/writer';
 import type { VaultRecord, VaultStore } from '$lib/contracts/storage';
 import { createEngineClient, EngineCallError, type EngineClient } from '$lib/engine/client';
@@ -19,7 +19,8 @@ import { writer } from '$lib/journal/writer';
 import { StorageSilent, vaultStore } from '$lib/store';
 import { localTexts, rebase, saveIfUnchanged, type RebaseConflict } from '$lib/sync';
 import { bookChoices, bookFilter, closingFilter, readBooks, scoped, tagValues, type Book } from '../lib/books';
-import { shortNames } from '../lib/names';
+import { capital, shortNames } from '../lib/names';
+import { symbolOf, type Sym } from '../lib/symbols';
 import { settings } from './settings.svelte';
 import { toasts } from './toast.svelte';
 
@@ -137,6 +138,26 @@ export class AppState {
   };
   short(account: string): string {
     return settings.v.fullNames ? account : (this.names.get(account) ?? account.split(':').pop()!);
+  }
+  /** The same name as a label of its own: "Groceries", and "Travel, cards" when another account ends in "travel" too. */
+  label(account: string): string {
+    return settings.v.fullNames ? account : capital(this.short(account).split(':').reverse().join(', '));
+  }
+  /** hledger's type for an account, or that of the nearest account above it. */
+  typeOf(account: string): AccountType | null {
+    for (let n = account; n; n = n.slice(0, Math.max(0, n.lastIndexOf(':')))) {
+      const t = this.types.get(n);
+      if (t) return t;
+    }
+    return null;
+  }
+  /** Your own money: a bank account, cash, a card, a loan. */
+  isMoney = (account: string): boolean => {
+    const t = this.typeOf(account);
+    return t ? 'ACL'.includes(t) : /^(assets?|liabilit)/i.test(account);
+  };
+  symbol(account: string): Sym {
+    return symbolOf(account, this.typeOf(account), settings.v.symbols[account]);
   }
 
   get snapshot(): VaultSnapshot | null {

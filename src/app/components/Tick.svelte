@@ -11,7 +11,7 @@
 
 <style>
   .tick { width: 42px; min-height: var(--tap); margin-right: -11px; padding: 0; display: grid; place-items: center; border: 0; background: none; flex: none; }
-  .box { width: 20px; height: 20px; display: grid; place-items: center; border: 1.5px solid var(--border-strong); border-radius: var(--radius); font-size: var(--fs-s); font-weight: 600; line-height: 1; }
+  .box { width: 20px; height: 20px; display: grid; place-items: center; border: 1.5px solid var(--border-strong); border-radius: 5px; font-size: var(--fs-s); font-weight: 600; line-height: 1; }
   .box.on { border-color: transparent; color: var(--text-2); }
   .box.pending { background: var(--hi); color: var(--hi-text); border-color: var(--hi-text); }
   @media (hover: hover) { .tick:not(:disabled):hover .box { border-color: var(--text); } }

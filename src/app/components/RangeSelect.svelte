@@ -48,11 +48,11 @@
 <style>
   .range { display: contents; }
   select {
-    appearance: none; border: 0; border-bottom: 2px solid var(--rule); border-radius: 0; background: none; color: var(--text);
-    field-sizing: content; min-height: 40px; padding: 0 18px 0 0; font-size: var(--fs-s); font-weight: 600; max-width: 100%; cursor: pointer;
-    background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 6px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 0 center / 6px 6px no-repeat;
+    appearance: none; border: 1px solid var(--border-2); border-radius: var(--radius); color: var(--text);
+    field-sizing: content; min-height: 38px; padding: 0 30px 0 12px; font-size: var(--fs-s); font-weight: 600; max-width: 100%; cursor: pointer;
+    background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 17px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 11px center / 6px 6px no-repeat, var(--surface);
   }
-  option { background: var(--bg); color: var(--text); }
+  option { background: var(--surface); color: var(--text); }
   .dates { order: 9; flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 12px; max-width: 26rem; padding: 6px 0 8px; }
   .dates label { display: grid; gap: 5px; min-width: 0; }
   .dates span { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }

@@ -57,7 +57,7 @@
 <section aria-labelledby="act-h">
   <h2 id="act-h" class="rule">Postings by month</h2>
   {#if months.length}
-    <BarChart title="Postings per month" labels={months.map((m) => m.label)} series={[{ name: 'Postings', color: 'var(--text)', values: months.map((m) => m.n) }]} format={(v) => `${v} postings`} />
+    <BarChart title="Postings per month" labels={months.map((m) => m.label)} series={[{ name: 'Postings', color: 'var(--line)', values: months.map((m) => m.n) }]} format={(v) => `${v} postings`} />
   {:else}<p class="muted">Nothing in this period.</p>{/if}
 </section>
 
@@ -72,12 +72,12 @@
 </details>
 
 <style>
-  .sums { width: 100%; max-width: 30rem; border-collapse: collapse; border-top: 1.5px solid var(--rule); margin-bottom: 24px; }
+  .sums { width: 100%; max-width: 30rem; border-collapse: collapse; border-top: 1px solid var(--border-2); margin-bottom: 24px; }
   th { text-align: left; font-weight: 400; }
   td { text-align: right; }
   th, td { padding: 8px 0; border-bottom: 1px solid var(--border); }
   section { margin-bottom: 24px; min-width: 0; }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   summary { cursor: pointer; padding: 8px 0; }
   pre { margin: 0; font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
 </style>

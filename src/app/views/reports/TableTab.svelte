@@ -114,7 +114,7 @@
       <tbody>
         {#each report.rows as r (r.account)}
           <tr>
-            <th scope="row" class="acct">{#if byAccount}<a href={href('account', r.account)} title={r.account}>{app.short(r.account)}</a>{:else}{r.account || '(none)'}{/if}</th>
+            <th scope="row" class="acct" class:nm={byAccount}>{#if byAccount}<a href={href('account', r.account)} title={r.account}>{app.short(r.account)}</a>{:else}{r.account || '(none)'}{/if}</th>
             {#each r.amounts as a, i (i)}<td><Money value={a} zero="–" /></td>{/each}
             {#if change}<td class="strong"><Money value={r.total} zero="–" /></td><td><Money value={r.average} zero="–" /></td>{/if}
           </tr>
@@ -133,16 +133,16 @@
 {/if}
 
 <style>
-  .controls { display: flex; flex-wrap: wrap; gap: 0 20px; padding-bottom: 8px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; }
   .more { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px; padding: 2px 0 14px; max-width: 46rem; }
-  .scroll { overflow-x: auto; min-width: 0; border-top: 1.5px solid var(--rule); }
+  .scroll { overflow-x: auto; min-width: 0; border-top: 1px solid var(--border-2); }
   table { border-collapse: collapse; min-width: 100%; }
   th, td { padding: 8px 0 8px 18px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); font-weight: 400; }
   thead th { font-size: var(--fs-xs); color: var(--text-3); }
   .acct { text-align: left; position: sticky; left: 0; background: var(--bg); padding-left: 0; min-width: 7rem; max-width: 42vw; white-space: normal; overflow-wrap: break-word; z-index: 1; }
   .acct a { text-decoration: none; }
   .acct a:hover { text-decoration: underline; }
-  tfoot th, tfoot td { font-weight: 600; border-top: 1px solid var(--rule); border-bottom: 3px double var(--rule); }
+  tfoot th, tfoot td { font-weight: 600; border-top: 1px solid var(--border-2); border-bottom: 3px double var(--border-strong); }
   .strong { font-weight: 600; }
   .acts { padding-top: 16px; }
 </style>

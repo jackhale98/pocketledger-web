@@ -113,6 +113,21 @@ export function shortDate(d: string, today = new Date()): string {
   return new Date(y, m - 1, day).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== today.getFullYear() ? { year: 'numeric' } : {}) });
 }
 
+/** "December", with the year when it isn't this one. */
+export function monthOnly(d: string, today = new Date()): string {
+  const [y, m] = d.split('-').map(Number) as [number, number];
+  return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', ...(y !== today.getFullYear() ? { year: 'numeric' } : {}) });
+}
+/** "25 December", in the person's own order. */
+export function dayMonth(d: string, today = new Date()): string {
+  const [y, m, day] = d.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, day).toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(y !== today.getFullYear() ? { year: 'numeric' } : {}) });
+}
+/** "Friday 25 December", in the person's own order of day and month. */
+export function longDay(d: string, today = new Date()): string {
+  const [y, m, day] = d.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(y !== today.getFullYear() ? { year: 'numeric' } : {}) });
+}
 /** "December 2026" for a date or YYYY-MM. */
 export function monthName(d: string): string {
   const [y, m] = d.split('-').map(Number) as [number, number];

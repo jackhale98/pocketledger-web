@@ -389,7 +389,7 @@
 <style>
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 26px; max-width: 44rem; justify-items: start; }
   section > :global(*) { max-width: 100%; }
-  .rule { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: var(--fs); padding-top: 8px; min-height: 42px; border-top: 1.5px solid var(--rule); }
+  .rule { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: var(--fs); padding-top: 8px; min-height: 42px; border-top: 1px solid var(--border-2); }
   .vaults { width: 100%; list-style: none; margin: 0; padding: 0; }
   .vaults li { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--border); }
   .open { flex: 1; display: grid; text-align: left; padding: 10px 0; border: 0; background: none; min-width: 0; }

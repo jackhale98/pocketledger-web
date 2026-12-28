@@ -251,7 +251,7 @@
 {/if}
 
 <style>
-  h2 { padding-top: 16px; border-top: 1.5px solid var(--rule); }
+  h2 { padding-top: 16px; border-top: 1px solid var(--border-2); }
   .pick { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 6px 0 10px; }
   .pick .btn { cursor: pointer; }
   .pick .btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }

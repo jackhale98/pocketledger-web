@@ -248,11 +248,11 @@
 
 <style>
   .intro { max-width: 40rem; padding: 4px 0 14px; }
-  .setup { display: grid; gap: 14px; border-top: 1.5px solid var(--rule); padding: 14px 0; max-width: 44rem; }
+  .setup { display: grid; gap: 14px; border-top: 1px solid var(--border-2); padding: 14px 0; max-width: 44rem; }
   .yr { max-width: 16rem; }
   .sm { font-size: var(--fs-s); }
   .xs, small { font-size: var(--fs-xs); }
-  h2 { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  h2 { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   .mode { display: flex; gap: 12px; align-items: flex-start; padding: 11px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
   .mode:first-of-type { border-top: 1px solid var(--border); }

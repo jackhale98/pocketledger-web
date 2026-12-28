@@ -9,6 +9,7 @@
     invalid = false,
     inputmode,
     onpick,
+    settle = false,
     max = 8,
   }: {
     value?: string;
@@ -19,6 +20,8 @@
     invalid?: boolean;
     inputmode?: 'text' | 'decimal';
     onpick?: (v: string) => void;
+    /** Leaving the field on one of the options, typed in full, counts as picking it. */
+    settle?: boolean;
     max?: number;
   } = $props();
 
@@ -47,7 +50,14 @@
     return [...starts, ...contains].slice(0, max);
   });
 
+  let picked = '';
+  function leave() {
+    setTimeout(() => (open = false), 120);
+    const v = value.trim();
+    if (settle && v && v !== picked && options.includes(v)) pick(v);
+  }
   function pick(v: string) {
+    picked = v;
     value = v;
     open = false;
     active = -1;
@@ -82,7 +92,7 @@
     bind:value
     onfocus={() => (open = true)}
     oninput={() => { open = true; active = -1; }}
-    onblur={() => setTimeout(() => (open = false), 120)}
+    onblur={leave}
     onkeydown={key}
   />
   {#if open && matches.length > 0}
@@ -98,7 +108,7 @@
   .ac { position: relative; }
   ul {
     position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
-    background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--lift);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--lift);
     max-height: 240px; overflow: auto;
   }
   li { padding: 10px; font-size: var(--fs-s); cursor: pointer; overflow-wrap: anywhere; }

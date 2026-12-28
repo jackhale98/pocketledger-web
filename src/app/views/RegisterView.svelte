@@ -11,6 +11,8 @@
   import { editor } from '../state/editor.svelte';
   import { href } from '../state/router.svelte';
   import RenameAccount from '../components/RenameAccount.svelte';
+  import Symbol from '../components/Symbol.svelte';
+  import SymbolPicker from '../components/SymbolPicker.svelte';
   import Money from '../components/Money.svelte';
   import Tick from '../components/Tick.svelte';
   import ValueIn from '../components/ValueIn.svelte';
@@ -18,7 +20,7 @@
   import { exportCsv } from '../lib/export';
   import { accountQuery } from '$lib/engine/args';
   import { plainDescription, splitDescription, subline } from '../lib/names';
-  import { dayParts, monthName, shortDate } from '../lib/periods';
+  import { dayParts, monthName, monthOnly, shortDate } from '../lib/periods';
   import { chartCommodity } from '../lib/primary';
   import { todayISO } from '../lib/amounts';
   import { settings } from '../state/settings.svelte';
@@ -174,20 +176,27 @@
     if (t) editor.show(t);
   }
   let renaming = $state(false);
+  let choosing = $state(false);
   /** Green for more and red for less only means something where it is your own money. */
   const ownMoney = $derived(['A', 'C', 'L'].includes(app.accounts.find((a) => a.name === account)?.type ?? 'A'));
 </script>
 
 <RenameAccount bind:open={renaming} {account} />
+<SymbolPicker bind:open={choosing} {account} />
 {#if parents.length}
   <nav class="crumbs" aria-label="Account path">
     {#each parents as c (c.full)}<a href={href('account', c.full)}>{c.part}</a><span aria-hidden="true">:</span>{/each}<span>{account.split(':').pop()}</span>
   </nav>
 {/if}
 
-<div class="summary">
-  <p class="muted">{settings.v.valuation === 'gain' ? 'Unrealised gain today' : 'Balance today'}</p>
-  <p class="big"><Money value={balanceNow} /></p>
+<div class="panel summary">
+  <div class="top">
+    <div>
+      <p class="muted">{settings.v.valuation === 'gain' ? 'Unrealised gain today' : 'Balance today'}</p>
+      <p class="big"><Money value={balanceNow} /></p>
+    </div>
+    <button class="pic" type="button" onclick={() => (choosing = true)} aria-label="Change the symbol of {app.label(account)}" title="Change the symbol"><Symbol sym={app.symbol(account)} size={48} /></button>
+  </div>
   {#if later}<p class="muted small">With later-dated entries: <Money value={rows![rows!.length - 1]!.balance} /></p>{/if}
   {#if tickable && rows?.length && clearedNow?.length && notCleared}<p class="muted small">Cleared: <Money value={clearedNow} />, {notCleared} still to clear</p>{/if}
   <div class="actions">
@@ -204,14 +213,14 @@
 {#if error}
   <ErrorPanel title="hledger couldn't list this account" errors={error.errors ?? [{ kind: 'internal', message: String(error) }]} />
 {:else if !rows}
-  <div class="card">{#each Array(6) as _, i (i)}<div class="sk"><div class="skeleton" style="width:60%;height:14px"></div></div>{/each}</div>
+  <div class="panel">{#each Array(6) as _, i (i)}<div class="sk"><div class="skeleton" style="width:60%;height:14px"></div></div>{/each}</div>
 {:else if rows.length === 0}
-  <div class="card card-pad muted">Nothing has been entered in this account yet.</div>
+  <div class="panel muted">Nothing has been entered in this account yet.</div>
 {:else}
   {#each months as g, i (g.month)}
     <section aria-labelledby="r-{g.month}">
-      <header class="month"><h2 id="r-{g.month}">{monthName(g.month)}</h2>{#if i === 0}<p class:ticks={tickable}>amount / balance</p>{/if}</header>
-      <ul>
+      <header class="month"><h2 id="r-{g.month}">{monthOnly(g.month)}</h2>{#if i === 0}<p class:ticks={tickable}>amount / balance</p>{/if}</header>
+      <ul class="panel">
         {#each g.rows as { e, first } (e.key)}
           {@const r = e.r}
           {@const mark = wanted.get(e.key) ?? e.mark}
@@ -241,23 +250,31 @@
 
 <style>
   .crumbs { display: flex; gap: 4px; flex-wrap: wrap; font-size: var(--fs-s); color: var(--text-3); }
-  .summary { padding: 8px 0 14px; }
+  .crumbs { padding: 0 4px 8px; }
+  .summary { padding-block: 14px; }
   .big { font-size: var(--fs-hero); line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-  .actions { display: flex; gap: 0 22px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .top > div { min-width: 0; }
+  .big :global(.money) { text-align: left; }
+  .pic { flex: none; padding: 0; border: 0; background: none; border-radius: 12px; }
+  .pic:hover { filter: brightness(0.96); }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
   .subs { font-size: var(--fs-s); margin-top: 6px; overflow-wrap: anywhere; }
   .month {
     position: sticky; top: calc(54px + var(--safe-t)); z-index: 1; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
-    padding: 8px 0 6px; background: var(--bg); border-bottom: 1.5px solid var(--rule); font-size: var(--fs-xs);
+    padding: 16px 4px 6px; background: var(--bg); font-size: var(--fs-s);
   }
-  .month h2 { font-size: var(--fs-xs); }
+  .month h2 { font-size: var(--fs-s); }
   .month p { color: var(--text-3); }
-  section + section { padding-top: 14px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; border-bottom: 1px solid var(--border); }
-  .ticks { padding-right: 31px; }
+  ul { list-style: none; margin: 0; padding-block: 2px; }
+  li { display: flex; }
+  li + li { border-top: 1px solid var(--border); }
+  .panel { max-width: 60rem; }
+  section { max-width: 60rem; }
+  .ticks { padding-right: 43px; }
   .notick { width: 31px; flex: none; }
   .row { flex: 1; min-width: 0; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 10px 0 9px; border: 0; background: none; text-align: left; min-height: 56px; }
-  .row:not(:disabled):hover { background: var(--surface-2); }
+  .row:not(:disabled):hover .title { text-decoration: underline; }
   .row:disabled { cursor: default; color: inherit; }
   .day { font-size: 0.75rem; color: var(--text-3); }
   .day strong { display: block; font-size: var(--fs-l); line-height: 1.2; color: var(--text); }
@@ -267,5 +284,6 @@
   .amt { display: grid; justify-items: end; gap: 1px; }
   .more { display: flex; justify-content: center; padding: 14px; }
   .sk { padding: 20px 0; border-bottom: 1px solid var(--border); }
-  @media (min-width: 960px) { .month { top: 62px; } .row { grid-template-columns: 3.2rem minmax(0, 1fr) auto; padding-inline: 4px; } }
+  .title { font-weight: 600; }
+  @media (min-width: 960px) { .month { top: 64px; } .row { grid-template-columns: 3.2rem minmax(0, 1fr) auto; } }
 </style>

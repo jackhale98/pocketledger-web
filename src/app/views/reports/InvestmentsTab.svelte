@@ -207,7 +207,7 @@ P 2026-02-01 VTI $205.00</pre>
         <tbody>
           {#each returnRows as [acct, r] (acct)}
             <tr>
-              <th scope="row"><a href={href('account', acct)} title={acct}>{app.short(acct)}</a></th>
+              <th scope="row" class="nm"><a href={href('account', acct)} title={acct}>{app.short(acct)}</a></th>
               {#if 'error' in r}<td colspan="3" class="muted xs">{r.error}</td>
               {:else}<td class="num {tone(r.irr)}">{r.irr}</td><td class="num {tone(r.twrYear)}">{r.twrYear}</td><td class="num {tone(r.pnl)}">{r.pnl}</td>{/if}
             </tr>
@@ -259,7 +259,7 @@ P 2026-02-01 VTI $205.00</pre>
   .hero :global(.money), .sm :global(.money) { text-align: left; }
   .sm { font-size: var(--fs-s); }
   .xs { font-size: var(--fs-xs); }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   .note { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: var(--fs-s); border-top: 1px solid var(--border); padding: 10px 0; margin-bottom: 10px; }
   .note span { flex: 1 1 18rem; }
   .hold { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
@@ -273,7 +273,7 @@ P 2026-02-01 VTI $205.00</pre>
   th, td { padding: 8px 0 8px 14px; border-bottom: 1px solid var(--border); text-align: right; font-weight: 400; }
   th:first-child { text-align: left; padding-left: 0; overflow-wrap: anywhere; }
   thead th { font-size: var(--fs-xs); color: var(--text-3); }
-  .tools { display: flex; gap: 0 20px; flex-wrap: wrap; margin-top: -4px; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
   .pick { width: auto; max-width: 100%; margin-bottom: 8px; }
   .empty { display: grid; gap: 12px; max-width: 40rem; padding-top: 8px; }
   .empty pre { margin: 0; padding: 12px; background: var(--surface-2); font-size: var(--fs-s); max-width: 100%; overflow-x: auto; }

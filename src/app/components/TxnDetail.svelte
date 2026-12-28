@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { MixedAmount } from '$lib/contracts/amount';
   import type { Status } from '$lib/contracts/engine';
   import { draftFromText } from '$lib/journal/writer';
   import { withoutIds } from '$lib/bank/feed';
@@ -10,14 +11,17 @@
   import { todayISO } from '../lib/amounts';
   import Sheet from './Sheet.svelte';
   import { splitDescription } from '../lib/names';
-  import { formatAmount } from '$lib/engine/decimal';
+  import { formatAmount, isNegative } from '$lib/engine/decimal';
   import Money from './Money.svelte';
   import Icon from './Icon.svelte';
   import Tick from './Tick.svelte';
+  import Symbol from './Symbol.svelte';
+  import { headline } from '../lib/headline';
+  import { longDay } from '../lib/periods';
+  import { narrowed } from '../lib/text';
 
   const t = $derived(editor.detail);
   const src = $derived(t ? app.sourceText(t, editor.detailFiles) : null);
-  let showSource = $state(false);
 
   function duplicate() {
     if (!t || src == null) return;
@@ -48,6 +52,15 @@
     });
   });
   const mark = $derived(t ? entryMark(t, app.onStatement) : '');
+  const h = $derived(t ? headline(t, app.isMoney, (n) => app.short(n)) : null);
+  const sym = $derived(!h ? null : h.kind === 'in' ? { icon: 'arrow-in', letter: '', hue: 'in' as const } : h.kind === 'move' ? { icon: 'swap', letter: '', hue: 'grey' as const } : app.symbol(h.about));
+  /** What a line of the entry is, in plain words. */
+  function role(account: string, amount: MixedAmount): string {
+    const out = amount.length > 0 && amount.every((a) => isNegative(a.quantity));
+    if (h?.kind === 'move' && t!.postings.every((p) => app.isMoney(p.account))) return out ? 'From' : 'To';
+    if (app.isMoney(account)) return out ? 'Paid with' : 'Paid into';
+    return app.typeOf(account) === 'R' ? 'Where from' : app.typeOf(account) === 'X' ? 'What for' : out ? 'From' : 'To';
+  }
   let marking = $state(false);
   /** Tick or untick one line (its place among the lines written in the file), or the whole entry. */
   async function setMark(at: number | 'all', status: Status) {
@@ -83,20 +96,19 @@
   }
 </script>
 
-<Sheet bind:open={editor.detailOpen} title={t ? splitDescription(t.description).payee || '(no description)' : ''} onclose={() => { showSource = false; confirming = false; }}>
-  {#if t}
+<Sheet bind:open={editor.detailOpen} dock title={t ? splitDescription(t.description).payee || '(no description)' : ''} onclose={() => (confirming = false)}>
+  {#snippet lead()}{#if sym}<Symbol {sym} size={44} />{/if}{/snippet}
+  {#if t && h}
     {@const note = splitDescription(t.description).note}
-    <p class="meta">
-      <span class="num">{new Date(t.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{t.date2 ? ` (second date ${t.date2})` : ''}</span>
-      {#if mark === '!'}<mark>Pending</mark>{:else}<span class="muted">{mark === '*' ? 'Cleared' : mark === 'part' ? 'Partly cleared' : 'Not cleared'}</span>{/if}
-      {#if t.source && mark !== '*'}<button class="link all" type="button" disabled={marking || app.readOnly} onclick={() => setMark('all', '*')}>Mark cleared</button>{/if}
-      {#if t.code}<span class="muted">Code {t.code}</span>{/if}
-    </p>
-    {#if note}<p>{note}</p>{/if}
+    <div>
+      <p class="muted when">{longDay(t.date)}{t.date2 ? ` (second date ${t.date2})` : ''}</p>
+      <p class="big {h.kind}"><Money value={h.amount} signed={h.kind === 'in'} /></p>
+    </div>
     <ul class="postings">
       {#each t.postings as p, i (i)}
         <li>
-          <a href={href('account', p.account)} onclick={() => (editor.detailOpen = false)}>{p.type === 'virtual' ? `(${p.account})` : p.type === 'balanced-virtual' ? `[${p.account}]` : p.account}</a>
+          <span class="role">{role(p.account, p.amount)}</span>
+          <a class:nm={p.type === 'regular'} href={href('account', p.account)} title={p.account} onclick={() => (editor.detailOpen = false)}>{p.type === 'virtual' ? `(${app.short(p.account)})` : p.type === 'balanced-virtual' ? `[${app.short(p.account)}]` : app.short(p.account)}</a>
           <span class="amt"><Money value={p.amount} /></span>
           {#if t.source}{#if p.generated}<span></span>{:else}
             {@const m = markOf(t.status, p.status)}
@@ -108,17 +120,22 @@
           {#if p.generated}<span class="sub">added by an automatic rule</span>{/if}
         </li>
       {/each}
+      {#if note}<li><span class="role">Note</span><span class="rest">{note}</span></li>{/if}
+      {#if t.code}<li><span class="role">Code</span><span class="rest">{t.code}</span></li>{/if}
+      <li><span class="role">Status</span><span class="rest">{#if mark === '!'}<mark>Pending</mark>{:else}{mark === '*' ? 'Cleared' : mark === 'part' ? 'Partly cleared' : 'Not cleared'}{/if}{#if t.source && mark !== '*'}<button class="link all" type="button" disabled={marking || app.readOnly} onclick={() => setMark('all', '*')}>Mark cleared</button>{/if}</span></li>
     </ul>
     {#if t.comment.trim()}<p class="comment">{t.comment.trim()}</p>{/if}
     {#each links as l (l.url)}
       <p><a class="btn small" href={l.url} target="_blank" rel="noopener noreferrer">Open {l.name === 'link' ? 'link' : l.name} <span class="muted">{l.host}</span></a></p>
     {/each}
     {#if t.source}
-      <p class="loc">
-        <a href="{href('files', t.source.file)}?line={t.source.startLine}" onclick={() => (editor.detailOpen = false)}>{t.source.file}, line {t.source.startLine}</a>
-        <button class="link" type="button" onclick={() => (showSource = !showSource)}>{showSource ? 'Hide text' : 'Show text'}</button>
-      </p>
-      {#if showSource && src != null}<pre class="src">{src}</pre>{/if}
+      <div>
+        <p class="loc">
+          <span>In <a href="{href('files', t.source.file)}?line={t.source.startLine}" onclick={() => (editor.detailOpen = false)}>{t.source.file}, line {t.source.startLine}</a></span>
+          <button class="link" type="button" onclick={() => editor.openEdit(t, true)} disabled={app.readOnly}>Edit as text</button>
+        </p>
+        {#if src != null}<pre class="src">{narrowed(src)}</pre>{/if}
+      </div>
     {:else}
       <p class="muted small">Worked out by hledger from a recurring rule; it isn't written in any file.</p>
     {/if}
@@ -131,26 +148,30 @@
         <button class="btn danger" type="button" onclick={remove}>Delete</button>
       {:else}
         <button class="icon-btn" type="button" onclick={() => (confirming = true)} disabled={app.readOnly} aria-label="Delete transaction"><Icon name="trash" size={18} /></button>
-        <span class="gap"></span>
-        <button class="btn" type="button" onclick={() => editor.openEdit(t, true)} disabled={app.readOnly}>Edit text</button>
-        <button class="btn" type="button" onclick={duplicate} disabled={app.readOnly}>Duplicate</button>
-        <button class="btn primary" type="button" onclick={() => editor.openEdit(t)} disabled={app.readOnly}>Edit</button>
+        <button class="btn grow" type="button" onclick={duplicate} disabled={app.readOnly}>Duplicate</button>
+        <button class="btn primary grow" type="button" onclick={() => editor.openEdit(t)} disabled={app.readOnly}>Edit</button>
       {/if}
     {/if}
   {/snippet}
 </Sheet>
 
 <style>
-  .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--fs-s); }
-  .postings { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--rule); }
-  .all { padding: 0; font-size: inherit; }
-  .mk { margin: -11px 0; }
-  li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px 8px; padding: 9px 0; border-bottom: 1px solid var(--border); }
-  li a { overflow-wrap: anywhere; }
-  .sub { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
+  .when { font-size: var(--fs-s); }
+  .big { font-size: 2.4rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .big :global(.money) { text-align: left; }
+  .big.in { color: var(--pos); }
+  .postings { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .all { padding: 0; margin-left: 12px; }
+  .mk { margin: -11px 0; align-self: center; }
+  li { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr) auto auto; gap: 1px 8px; padding: 10px 0; border-bottom: 1px solid var(--border); align-items: baseline; }
+  .role { font-size: var(--fs-s); color: var(--text-3); }
+  .rest { grid-column: 2 / -1; overflow-wrap: anywhere; }
+  li a { overflow-wrap: anywhere; font-weight: 600; justify-self: start; text-decoration: none; }
+  li a:hover { text-decoration: underline; }
+  .sub { grid-column: 2 / -1; font-size: var(--fs-s); color: var(--text-3); overflow-wrap: anywhere; }
   .comment { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-s); color: var(--text-2); }
-  .loc { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; font-size: var(--fs-s); color: var(--text-3); overflow-wrap: anywhere; }
-  .src { margin: 0; padding: 12px; background: var(--surface-2); border-radius: var(--radius); overflow-x: auto; font-size: var(--fs-s); }
+  .loc { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; align-items: center; font-size: var(--fs-s); color: var(--text-3); overflow-wrap: anywhere; }
+  .src { margin: 4px 0 0; padding: 12px; background: var(--page); border-radius: var(--radius); overflow-x: auto; font-size: var(--fs-xs); line-height: 1.55; }
   .ask { flex: 1; font-size: var(--fs-s); }
-  .gap { flex: 1; }
+  .grow { flex: 1; min-height: 48px; }
 </style>

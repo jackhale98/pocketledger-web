@@ -1,7 +1,7 @@
 // The first open, as from a new icon on the home screen, which starts with nothing on the device.
 // Whatever goes wrong, the cover goes away or offers a way out.
 import { expect, test, type Page } from '@playwright/test';
-import { openDemo, rows } from './helpers';
+import { openDemo, recent, rows } from './helpers';
 
 const cover = (page: Page) => page.locator('#pl-loader');
 
@@ -80,7 +80,7 @@ test.describe('without the offline copy', () => {
     await expect(page.getByText('This is taking longer than it should.')).toBeVisible();
     hold = false;
     await page.getByRole('button', { name: 'Reload' }).click();
-    await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
+    await expect(recent(page).first()).toBeVisible({ timeout: 30_000 });
   });
 
   test('part of the app that never arrives leaves a way out', async ({ page }) => {
@@ -91,7 +91,7 @@ test.describe('without the offline copy', () => {
     await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
     await page.unroute(/_astro\/App\.[^/]*\.js/);
     await page.getByRole('button', { name: 'Reload' }).click();
-    await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
+    await expect(recent(page).first()).toBeVisible({ timeout: 30_000 });
   });
 
   test('storage that never answers: the demo opens all the same', async ({ page }) => {

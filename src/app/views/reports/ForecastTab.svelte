@@ -557,7 +557,7 @@
             {/if}
             <ul class="postings">
               {#each r.postings as p, i (i)}
-                <li><span title={p.account}>{app.short(p.account)}</span><span class="num" class:muted={!p.amount}>{p.amount ? amountText(p) : 'the rest'}</span></li>
+                <li><span class="nm" title={p.account}>{app.short(p.account)}</span><span class="num" class:muted={!p.amount}>{p.amount ? amountText(p) : 'the rest'}</span></li>
               {/each}
             </ul>
             {#if r.comment?.trim()}<p class="xs muted">{r.comment.trim().replace(/\n/g, ', ')}</p>{/if}
@@ -672,20 +672,20 @@
   section { margin-bottom: 24px; }
   .controls { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; padding-bottom: 8px; }
   .acct { flex: 1 1 10rem; width: auto; max-width: 22rem; }
-  .chips { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .hero { font-size: var(--fs-hero); font-weight: 600; line-height: 1.12; letter-spacing: -0.02em; overflow-wrap: anywhere; }
   .sm { font-size: var(--fs-s); font-weight: 400; }
   .xs { font-size: var(--fs-xs); }
-  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1.5px solid var(--rule); }
+  .rule { font-size: var(--fs); padding: 10px 0; border-top: 1px solid var(--border-2); }
   .chart-wrap { position: relative; min-width: 0; }
   .timeline { position: relative; height: 5px; margin-top: 2px; }
   .timeline span { position: absolute; top: 0; height: 5px; }
-  .actual { background: var(--text); }
+  .actual { background: var(--line); }
   .future { background: repeating-linear-gradient(90deg, var(--text) 0 5px, transparent 5px 9px); }
   .note { font-size: var(--fs-xs); margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .key { display: inline-flex; align-items: center; gap: 6px; }
   .sw { display: inline-block; width: 18px; height: 5px; }
-  .month-h { font-size: var(--fs-xs); padding: 14px 0 5px; border-bottom: 1px solid var(--rule); }
+  .month-h { font-size: var(--fs-xs); padding: 14px 0 5px; border-bottom: 1px solid var(--border-2); }
   ul { list-style: none; margin: 0; padding: 0; }
   li { border-bottom: 1px solid var(--border); }
   .up-row { width: 100%; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; padding: 9px 0; border: 0; background: none; text-align: left; min-height: var(--tap); }
@@ -711,7 +711,7 @@
   .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   legend { margin-bottom: 2px; }
-  .presets { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
   .presets ~ .input { margin-top: 8px; }
   .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .period { margin-top: -6px; overflow-wrap: anywhere; }

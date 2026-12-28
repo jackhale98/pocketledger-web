@@ -105,7 +105,7 @@
   .hint { font-size: var(--fs-s); min-height: 1.3em; }
   .warn { border-left: 4px solid var(--hi); padding: 2px 0 2px 14px; display: grid; gap: 8px; font-size: var(--fs-s); }
   .check { display: flex; gap: 8px; align-items: center; color: var(--text); }
-  .changes { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); max-height: 40vh; overflow: auto; }
+  .changes { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border-2); max-height: 40vh; overflow: auto; }
   .changes li { display: grid; gap: 2px; padding: 8px 0; font-size: var(--fs-xs); min-width: 0; }
   .changes li + li { border-top: 1px solid var(--border); }
   .loc { color: var(--text-3); font-size: var(--fs-xs); }

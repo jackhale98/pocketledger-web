@@ -242,7 +242,7 @@
 
 <style>
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 30px; max-width: 52rem; justify-items: start; }
-  h2 { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: var(--fs); min-height: 42px; border-top: 1.5px solid var(--rule); }
+  h2 { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: var(--fs); min-height: 42px; border-top: 1px solid var(--border-2); }
   h3 { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; font-size: var(--fs); }
   p { margin: 0; }
   .state { font-weight: 400; font-size: var(--fs-s); color: var(--text-3); }

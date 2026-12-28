@@ -53,7 +53,7 @@
 {/if}
 
 <style>
-  .bar { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; padding-bottom: 8px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 14px; }
   .more { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 12px; align-items: end; padding: 2px 0 14px; max-width: 46rem; }
   .wide { grid-column: 1 / -1; }
   .check { display: flex; align-items: center; gap: 10px; font-size: var(--fs-s); min-height: var(--tap); grid-column: 1 / -1; }
