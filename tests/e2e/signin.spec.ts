@@ -145,7 +145,7 @@ test('a pasted token that stopped working can be replaced', async ({ page }) => 
   const { gh, github } = await connected(page);
   github.expire();
   github.refresh = 'withdrawn';
-  await go(page, 'settings');
+  await go(page, 'sync');
   await page.getByRole('button', { name: 'Sync now' }).click();
   gh.accept = 'pasted';
   await page.getByLabel('New access token').fill('pasted');

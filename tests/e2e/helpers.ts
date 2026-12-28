@@ -182,7 +182,7 @@ export async function connected(page: Page, files: Record<string, string>, entri
 }
 /** Ask for a sync now, and wait for it to finish. */
 export async function sync(page: Page) {
-  await go(page, 'settings');
+  await go(page, 'sync');
   await page.getByRole('button', { name: 'Sync now' }).click();
   await expect(page.locator('#sync-h')).toContainText('Connected');
 }

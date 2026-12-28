@@ -78,13 +78,31 @@ test('the file editor saves only what was typed, over a newer file', async ({ pa
   expect(gh.has('PARTNER')).toBe(true);
 });
 
+test('what is not uploaded yet: counted on every page, and shown line by line', async ({ page, context }) => {
+  await connected(page);
+  await context.setOffline(true);
+  await add(page, { desc: 'MINE offline', to: 'expenses:coffee', amount: '4', from: 'assets:checking', file: 'main.journal' });
+  // Every page of the sidebar is in reach on a laptop.
+  await expect(page.locator('.sidebar').getByRole('link', { name: 'Settings' })).toBeInViewport({ ratio: 1 });
+  const way = page.getByRole('link', { name: 'Sync 1 to upload' });
+  await way.click();
+  const main = page.locator('main');
+  await main.getByRole('button', { name: 'main.journal +3 lines' }).click();
+  await expect(main.locator('ins')).toHaveCount(3);
+  await expect(main.locator('ins').first()).toContainText('MINE offline');
+  await context.setOffline(false);
+  await expect(main).toContainText('nothing', { timeout: 20_000 });
+  await expect(main.locator('ins')).toHaveCount(0);
+  await expect(way).toHaveCount(0);
+});
+
 test('the same entry changed in two places: choose one, and only a valid result is uploaded', async ({ page }) => {
   const gh = await connected(page);
   gh.files.set('main.journal', MAIN.replace('$500', '$550'));
   await editRent(page, '520');
   await expect(page.getByRole('alert').filter({ hasText: 'The same entry was changed in two places.' }).first()).toBeVisible({ timeout: 20_000 });
   expect(gh.has('$550')).toBe(true);
-  await go(page, 'settings');
+  await page.getByRole('link', { name: 'Choose which to keep' }).click();
   await page.getByRole('button', { name: 'Choose', exact: true }).click();
   const d = page.getByRole('dialog', { name: 'Changed in two places' });
   const save = d.getByRole('button', { name: 'Save', exact: true });
@@ -177,7 +195,7 @@ test('the repository’s address, however it was copied', async ({ page }) => {
 test('a missing branch deletes nothing here', async ({ page }) => {
   const gh = await connected(page);
   gh.gone = true;
-  await go(page, 'settings');
+  await go(page, 'sync');
   await page.getByRole('button', { name: 'Sync now' }).click();
   await expect(page.locator('.banner.err, .warnbox, #sync-h mark').first()).toBeVisible({ timeout: 20_000 });
   expect(await source(page, 'main.journal')).toContain('Shared rent');

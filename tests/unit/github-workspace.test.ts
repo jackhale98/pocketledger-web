@@ -403,6 +403,66 @@ describe('pull', () => {
   });
 });
 
+describe('what changed', () => {
+  it('each commit not pushed yet, also after a merge, a restart, and offline', async () => {
+    const d = await device();
+    const one = START['2026.journal'].replace('one', 'ONE');
+    await d.edit('2026.journal', one);
+    await d.edit('new.journal', 'n');
+    await d.ws.commit(['2026.journal', 'new.journal'], 'First');
+    await d.edit('2026.journal', one.replace('two', 'TWO'));
+    await d.edit('prices.db', null);
+    await d.ws.commit(['2026.journal', 'prices.db'], 'Second');
+    repo.requests.length = 0;
+    const first = { message: 'First', files: [{ path: '2026.journal', before: START['2026.journal'], after: one }, { path: 'new.journal', before: null, after: 'n' }] };
+    const second = { message: 'Second', files: [{ path: '2026.journal', before: one, after: one.replace('two', 'TWO') }, { path: 'prices.db', before: START['prices.db'], after: null }] };
+    expect(await d.open().commits()).toMatchObject([second, first]);
+    expect(repo.requests).toEqual([]);
+
+    repo.commit({ '2026.journal': START['2026.journal'].replace('three', 'THREE'), 'main.journal': 'include 2026.journal\n' }, 'Partner');
+    await d.ws.fetch();
+    await d.ws.pull();
+    const merged = (await d.texts())['2026.journal']!;
+    await d.edit('2026.journal', `${merged}\n; third`);
+    await d.edit('main.journal', 'include 2026.journal\n; mine\n');
+    await d.all();
+    expect(await d.ws.commits()).toMatchObject([
+      { message: 'Everything', files: [{ path: '2026.journal', before: merged }, { path: 'main.journal', before: 'include 2026.journal\n', after: 'include 2026.journal\n; mine\n' }] },
+      { message: 'Merge origin/main', merge: true, files: [] },
+      second,
+      first,
+    ]);
+    expect(await d.ws.push()).toEqual({ ok: true });
+    expect(await d.ws.commits()).toEqual([]);
+  });
+
+  it('what a pull would bring, without bringing it', async () => {
+    const d = await device();
+    expect(await d.ws.incoming()).toEqual({ at: await d.ws.newest(), commits: [], files: [] });
+    const mine = START['2026.journal'].replace('one', 'ONE');
+    await d.edit('2026.journal', mine);
+    await d.all();
+    const theirs = START['2026.journal'].replace('three', 'THREE');
+    repo.commit({ '2026.journal': theirs, 'README.md': 'new' }, 'Three\n\nAt last.');
+    repo.commit({ 'b.journal': 'b', 'prices.db': null }, 'Prices are gone');
+    await d.ws.fetch();
+    repo.requests.length = 0;
+    const r = await d.ws.incoming();
+    expect(r.at).toBe(await d.ws.newest());
+    expect(r.files).toEqual([
+      { path: '2026.journal', before: START['2026.journal'], after: theirs },
+      { path: 'b.journal', before: null, after: 'b' },
+      { path: 'prices.db', before: START['prices.db'], after: null },
+    ]);
+    expect(r.commits).toMatchObject([{ message: 'Prices are gone', by: 'Partner', merge: false }, { message: 'Three\n\nAt last.', by: 'Partner' }]);
+    expect(r.commits[0]!.at).toBeGreaterThan(Date.parse('2026-01-01'));
+    // Prices were here already: only what is new was downloaded.
+    expect(repo.requests.filter((p) => p.includes('/blobs/'))).toHaveLength(3);
+    expect((await d.texts())['2026.journal']).toBe(mine);
+    expect(await d.ws.aheadBehind()).toEqual({ ahead: 1, behind: 2 });
+  });
+});
+
 describe('to and from Automatic', () => {
   it('begins only when everything is in step', async () => {
     const d = await device();

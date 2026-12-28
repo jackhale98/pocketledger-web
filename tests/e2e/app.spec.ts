@@ -58,7 +58,7 @@ test('an unbalanced text edit is refused with hledger’s message', async ({ pag
   await expect(edit.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 });
 
-const VIEWS = ['accounts', 'account/assets:checking', 'budget', 'reports', 'reports/table', 'reports/account', 'reports/investments', 'reports/forecast', 'reports/prices', 'reports/stats', 'statements', 'recurring', 'import', 'reconcile', 'close', 'files', 'files/main.journal', 'check', 'console', 'settings', 'more'];
+const VIEWS = ['accounts', 'account/assets:checking', 'budget', 'reports', 'reports/table', 'reports/account', 'reports/investments', 'reports/forecast', 'reports/prices', 'reports/stats', 'statements', 'recurring', 'import', 'reconcile', 'close', 'files', 'files/main.journal', 'check', 'console', 'sync', 'settings', 'more'];
 for (const theme of ['light', 'dark'] as const) {
   test(`every page loads, fits and is accessible (${theme})`, async ({ page }) => {
     test.setTimeout(120_000);

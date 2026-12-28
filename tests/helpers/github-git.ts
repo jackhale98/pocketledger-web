@@ -76,6 +76,11 @@ export class GitHubRepo {
     return this.git(['write-tree'], '', env).trim();
   }
 
+  #listed(from: string, to: string) {
+    const out = this.git(['log', '--reverse', '--topo-order', '--format=%B%x1f%an%x1f%aI%x1f%P%x1e', `${from}..${to}`]);
+    return out.split('\x1e').map((r) => r.trim().split('\x1f')).filter((r) => r.length > 1).map(([message, name, date, parents]) => ({ commit: { message: message!.trim(), author: { name, date } }, parents: parents!.trim().split(' ').map((sha) => ({ sha })) }));
+  }
+
   handle(method: string, url: URL, body: Record<string, any> | null, headers: Record<string, string> = {}): Reply {
     this.requests.push(`${method} ${url.pathname}`);
     if (this.token && headers['authorization'] !== `Bearer ${this.token}`) return { status: 401, body: { message: 'Bad credentials' } };
@@ -146,7 +151,7 @@ export class GitHubRepo {
     if (range) {
       const count = (r: string) => Number(this.git(['rev-list', '--count', r]).trim());
       const [ahead, behind] = [count(`${range[1]}..${range[2]}`), count(`${range[2]}..${range[1]}`)];
-      return ok({ status: ahead && behind ? 'diverged' : ahead ? 'ahead' : behind ? 'behind' : 'identical', ahead_by: ahead, behind_by: behind });
+      return ok({ status: ahead && behind ? 'diverged' : ahead ? 'ahead' : behind ? 'behind' : 'identical', ahead_by: ahead, behind_by: behind, ...(url.searchParams.get('page') === '2' ? {} : { commits: this.#listed(range[1]!, range[2]!) }) });
     }
     at = /^contents\/(.+)$/.exec(rest)?.[1];
     if (at) {

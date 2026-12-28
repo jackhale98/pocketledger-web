@@ -10,6 +10,7 @@
   import ErrorPanel from './components/ErrorPanel.svelte';
   import MainFile from './components/MainFile.svelte';
   import MissingFiles from './components/MissingFiles.svelte';
+  import SyncNote from './components/SyncNote.svelte';
   import TxnEditor from './components/TxnEditor.svelte';
   import TxnDetail from './components/TxnDetail.svelte';
   import VaultSwitcher from './components/VaultSwitcher.svelte';
@@ -36,6 +37,7 @@
     { view: 'reports', label: 'Reports', icon: 'trend' },
   ] as const;
   const SECONDARY = [
+    { view: 'sync', label: 'Sync', icon: 'sync' },
     { view: 'statements', label: 'Statements', icon: 'scale' },
     { view: 'recurring', label: 'Recurring rules', icon: 'repeat' },
     { view: 'import', label: 'Import', icon: 'upload' },
@@ -60,8 +62,8 @@
       ? REPORTS[router.route.param]!
       : ([...NAV, ...SECONDARY, { view: 'more', label: 'More' }].find((n) => n.view === view)?.label ?? 'PocketLedger'),
   );
-  /** Something in Sync needs a look (the banners say what; this marks the way there). */
-  const attention = $derived(syncState.status === 'error' || syncState.status === 'signin');
+  /** The journal is kept somewhere else too, so the way to Sync is on every page. */
+  const synced = $derived(!!app.vault?.remote || syncState.stuck);
 
   function search() {
     router.go('transactions');
@@ -136,7 +138,7 @@
       {/each}
       <div class="sep" role="separator"></div>
       {#each SECONDARY as n (n.view)}
-        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><span>{n.label}</span>{#if n.view === 'import' && bank.rows.length}<mark class="count">{bank.rows.length} new</mark>{/if}</a>
+        <a href={href(n.view)} aria-current={view === n.view ? 'page' : undefined}><span>{n.label}</span>{#if n.view === 'import' && bank.rows.length}<mark class="count">{bank.rows.length} new</mark>{/if}{#if n.view === 'sync'}<span class="count"><SyncNote short /></span>{/if}</a>
       {/each}
     </nav>
     <div class="engine-foot">
@@ -155,9 +157,14 @@
         {#if app.undoStack.length}
           <button class="icon-btn wide-only" type="button" onclick={() => app.undo()} aria-label="Undo {app.undoStack[app.undoStack.length - 1]?.label}" title="Undo"><Icon name="undo" /></button>
         {/if}
+        {#if synced}
+          <a class="icon-btn mobile-only" href={href('sync')} aria-current={view === 'sync' ? 'page' : undefined} aria-label={['Sync', syncState.stuck ? 'needs a look' : syncState.waiting.join(', ')].filter(Boolean).join(': ')}>
+            <Icon name={syncState.git ? 'git' : 'sync'} />{#if syncState.stuck}<span class="flag">!</span>{:else if syncState.waiting.length}<span class="flag">{parseInt(syncState.waiting[0]!)}</span>{/if}
+          </a>
+        {/if}
         <button class="icon-btn" type="button" onclick={search} aria-label="Search transactions" title="Search (/)"><Icon name="search" /></button>
         <button class="icon-btn" type="button" aria-pressed={settings.v.hideAmounts} onclick={() => settings.set('hideAmounts', !settings.v.hideAmounts)} aria-label={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'} title={settings.v.hideAmounts ? 'Show amounts' : 'Hide amounts'}><Icon name={settings.v.hideAmounts ? 'eye-off' : 'eye'} /></button>
-        <a class="icon-btn mobile-only" href={href('more')} aria-current={moreActive ? 'page' : undefined} aria-label={attention ? 'More (sync needs attention)' : 'More'}><Icon name="more" />{#if attention}<span class="flag"></span>{/if}</a>
+        <a class="icon-btn mobile-only" href={href('more')} aria-current={moreActive ? 'page' : undefined} aria-label="More"><Icon name="more" /></a>
       </div>
     </header>
 
@@ -180,19 +187,19 @@
       </div>
     {:else if syncState.status === 'signin'}
       <div class="banner warn" role="status">
-        <Icon name="lock" /> {app.vault?.provider === 'dropbox' ? 'Dropbox' : 'GitHub'} needs you to sign in again. Your changes are kept on this device. <a href={href('settings')}>Sign in</a>
+        <Icon name="lock" /> {app.vault?.provider === 'dropbox' ? 'Dropbox' : 'GitHub'} needs you to sign in again. Your changes are kept on this device. <a href={href('sync')}>Sign in</a>
       </div>
     {:else if syncState.status === 'gone'}
       <div class="banner err" role="alert">
-        <Icon name="alert" /> The synced folder or branch is empty or missing. Your files are safe on this device. <a href={href('settings')}>What to do</a>
+        <Icon name="alert" /> The synced folder or branch is empty or missing. Your files are safe on this device. <a href={href('sync')}>What to do</a>
       </div>
     {:else if syncState.conflicts.length}
       <div class="banner err" role="alert">
-        <Icon name="alert" /> The same entry was changed in two places. <a href={href('settings')}>Choose which to keep</a>
+        <Icon name="alert" /> The same entry was changed in two places. <a href={href('sync')}>Choose which to keep</a>
       </div>
     {:else if app.vault?.conflicted}
       <div class="banner err" role="alert">
-        <Icon name="alert" /> Uploads are paused until an error in the journal is fixed. <a href={href('settings')}>See the error</a>
+        <Icon name="alert" /> Uploads are paused until an error in the journal is fixed. <a href={href('sync')}>See the error</a>
       </div>
     {/if}
 
@@ -208,7 +215,7 @@
         <ErrorPanel title="Your journal could not be opened" errors={[{ kind: 'internal', message: app.startError }]} />
         <p>This browser did not hand it over. PocketLedger has not changed or deleted anything.</p>
         <p><button class="btn" type="button" onclick={() => location.reload()}>Try again</button></p>
-      {:else if app.loadErrors.length && !app.revision && !['files', 'settings', 'more'].includes(view)}
+      {:else if app.loadErrors.length && !app.revision && !['files', 'sync', 'settings', 'more'].includes(view)}
         <MissingFiles errors={app.loadErrors} />
         <ErrorPanel title="hledger could not read this journal" errors={app.loadErrors} />
         <p class="recover">You can still fix it: edit files in <a href={href('files')}>Files</a>, or switch journals in <a href={href('settings')}>Settings</a>.</p>
@@ -230,6 +237,7 @@
         {:else if view === 'console'}<ConsoleView />
         {:else if view === 'check'}<CheckView />
         {:else if view === 'files'}<FilesView />
+        {:else if view === 'sync'}{@render later(import('./views/SyncView.svelte'))}
         {:else if view === 'settings'}{@render later(import('./views/SettingsView.svelte'))}
         {:else if view === 'more'}<MoreView items={SECONDARY} />
         {:else}<TransactionsView />{/if}
@@ -270,7 +278,7 @@
   .back { margin-left: -12px; }
   .top-actions { display: flex; align-items: center; }
   .top-actions a { position: relative; text-decoration: none; }
-  .flag { position: absolute; top: 9px; right: 7px; width: 9px; height: 9px; background: var(--hi); border: 1px solid var(--hi-text); }
+  .flag { position: absolute; top: 2px; right: -3px; box-shadow: 0 0 0 2px var(--bg); min-width: 17px; padding: 0 4px; background: var(--hi); color: var(--hi-text); font-size: 0.6875rem; font-weight: 600; line-height: 17px; text-align: center; border-radius: var(--radius); }
   .updating { font-size: var(--fs-xs); color: var(--text-3); margin-right: 6px; }
   main { flex: 1; padding: 6px var(--gutter) calc(var(--nav-h) + 32px + var(--safe-b)); width: 100%; max-width: 1080px; outline: none; }
   .banner { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 8px var(--gutter); font-size: var(--fs-s); }
@@ -293,10 +301,10 @@
   }
   .tabbar span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
   .tabbar a[aria-current='page'] { color: var(--text); font-weight: 600; }
-  a[aria-current='page'] > span { background: linear-gradient(var(--hi), var(--hi)) 0 100% / 100% 0.5em no-repeat; }
-  :global(:root[data-theme='dark']) a[aria-current='page'] > span { background-size: 100% 2px; }
+  a[aria-current='page'] > span:not(.flag, .count) { background: linear-gradient(var(--hi), var(--hi)) 0 100% / 100% 0.5em no-repeat; }
+  :global(:root[data-theme='dark']) a[aria-current='page'] > span:not(.flag, .count) { background-size: 100% 2px; }
   @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) a[aria-current='page'] > span { background-size: 100% 2px; }
+    :global(:root:not([data-theme='light'])) a[aria-current='page'] > span:not(.flag, .count) { background-size: 100% 2px; }
   }
   .plus { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
   .plus:disabled { opacity: 0.45; }
@@ -324,6 +332,11 @@
     .sidebar nav a:hover { color: var(--text); text-decoration: underline; }
     .sidebar nav a[aria-current='page'] { font-weight: 600; color: var(--text); }
     .sep { height: 1px; background: var(--border); margin: 8px 4px; }
+    @media (max-height: 780px) {
+      /* Room for every page on a laptop. */
+      .sidebar { gap: 10px; padding-block: 14px; }
+      .sidebar nav a { padding-block: 4px; }
+    }
     .engine-foot { margin-top: auto; font-size: var(--fs-xs); color: var(--text-3); padding: 0 4px; }
   }
 </style>

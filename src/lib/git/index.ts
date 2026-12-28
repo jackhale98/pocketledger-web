@@ -1,5 +1,5 @@
 // Node-safe exports; the browser wiring (LightningFS) is in ./browser.
-export { diffLines, type DiffHunk, type DiffLine } from './diff';
+export { diffLines, type DiffLine, type FileDiff } from './diff';
 export { GITHUB_API, GitHubRestProvider, type GitHubRestOptions } from './github-rest';
 export {
   GITHUB_TOKEN_HELP,

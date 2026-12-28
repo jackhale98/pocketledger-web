@@ -402,8 +402,8 @@ tests cover this path.
 
 ## D-035 Bundle budget
 
-The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 300 KB in
-all (270 KB before the bank connection, 290 KB before D-042) and, new, 200 KB for what
+The plan's limit was 250 KB (gzip) for all app JavaScript. It is now 310 KB in
+all (270 KB before the bank connection, 290 KB before D-042, 300 KB before D-043) and, new, 200 KB for what
 opening the app loads; `npm run size` checks both. The import page and Settings load
 when they are opened, which brought start from 199 KB to 188 KB.
 The git library (73 KB) is only for repositories reached through a proxy. It used
@@ -582,7 +582,7 @@ and it can make the same objects: blobs, trees and commits, and move a branch.
 **Decision.** On github.com, *By hand* uses that API with the token alone
 (`GitHubWorkspace`, transport `'api'`). It works on the files the automatic mode keeps and
 adds the commits not pushed yet, so there is no second copy of the journal, and a connected
-journal can change between the two in Settings. The proxy stays for other hosts, and
+journal can change between the two on the Sync page. The proxy stays for other hosts, and
 for journals connected through one before.
 
 Commits are made on GitHub during the push, not before. Their ids are therefore not known
@@ -595,3 +595,28 @@ one branch, no links (a journal file that is a symbolic link is refused). A push
 takes about 2n + 3 requests; if GitHub's rate limit stops it, trying again while the app is open carries on where it
 stopped. The tests run against a stand-in for the API that is backed by a real git repository
 (`tests/helpers/github-git.ts`), and git checks the result.
+
+## D-043 Sync has a page of its own, and shows what changed
+
+**Context.** Committing, pulling and pushing sat halfway down Settings. On a phone that was
+three steps away, and nothing on the other pages said that something was waiting. The list
+named the changed files, not what changed in them.
+
+**Decision.** *Sync* is a page: first in the second group of the sidebar and of *More*, and an
+icon at the top of every page on a phone when the journal is kept elsewhere. The icon and the
+entry carry what is waiting. Settings links to it.
+
+Changes are closed until asked for, per file or all at once, and that choice is kept on the
+device. Three places have them: files not committed (or not uploaded), each commit not pushed, and
+what a pull would bring. The last is downloaded only when asked for.
+
+**The comparison is by entry.** A line-by-line diff goes astray in a journal, where entries
+share so many lines: a new entry appears as the end of one and the start of the next. So
+entries are matched first (what is unique first, then what is alike), and lines only inside
+an entry that changed, which is shown with its date and other postings. A replaced line has
+the changed words marked. Signs, not only colours, tell added from removed. Blank lines and
+line endings count only when nothing else changed. *Hide amounts* blurs lines with numbers.
+
+**Not included.** Committing some files and not others, undoing a change from here, and the
+history of what is already pushed. Through a proxy (other hosts), only files not committed
+have a diff.

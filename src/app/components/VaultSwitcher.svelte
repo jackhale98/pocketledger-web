@@ -2,7 +2,6 @@
   // Which journal is open, and a menu of the others.
   import { app } from '../state/app.svelte';
   import { router } from '../state/router.svelte';
-  import { syncState } from '../state/sync.svelte';
   import Icon from './Icon.svelte';
 
   let open = $state(false);
@@ -18,7 +17,6 @@
 <div class="vs" bind:this={root} onkeydown={(e) => { if (e.key === 'Escape') open = false; }}>
   <button class="current" type="button" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)} title="Switch journal">
     <span class="name">{app.vault?.name ?? 'No journal'}</span>
-    {#if syncState.status === 'syncing'}<small class="muted">syncing</small>{:else if syncState.pending > 0}<small><mark>{syncState.pending} to upload</mark></small>{:else if syncState.git?.changed.length}<small><mark>{syncState.git.changed.length} to commit</mark></small>{:else if syncState.git?.ahead}<small><mark>{syncState.git.ahead} to push</mark></small>{/if}
     <Icon name="chevron-down" size={16} />
   </button>
   {#if open}
@@ -36,7 +34,6 @@
   .vs { position: relative; }
   .current { width: 100%; display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: none; text-align: left; }
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  small { font-size: var(--fs-xs); white-space: nowrap; }
   .menu { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--lift); }
   .menu button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--tap); padding: 6px 12px; border: 0; background: none; text-align: left; }
   .menu button:hover { background: var(--surface-2); }

@@ -30,6 +30,8 @@ interface LocalCommit {
   at: number;
   /** New texts (`null`: deleted), compared with the commit before, or for a merge with `onto`. */
   changes: Record<string, string | null>;
+  /** The texts before, of files that no commit above `base` had changed. Only to show what changed. */
+  old?: Record<string, string | null>;
   /** A merge: the commit on GitHub it brought in. */
   onto?: Point;
 }
@@ -55,6 +57,22 @@ export interface GitHubWorkspaceOptions {
   belongs: (path: string) => boolean;
   validate?: ((files: Record<string, string>) => ReturnType<ValidateHook>) | undefined;
   now?: () => number;
+}
+
+/** A file in two versions. `null`: it is not there; `undefined`: not known here. */
+export interface Change {
+  path: string;
+  before: string | null | undefined;
+  after: string | null;
+}
+/** A commit for the person to look at. */
+export interface ShownCommit {
+  message: string;
+  at: number;
+  /** Who made it, when that was not this device. */
+  by?: string;
+  merge?: boolean;
+  files: Change[];
 }
 
 /** Conflicts as they were shown, each with the text the person chose. */
@@ -242,13 +260,62 @@ export class GitHubWorkspace {
     return { before: f?.baseRev != null ? f.base : null, after: f && !f.deleted ? f.text : null };
   }
 
+  /** The commits not pushed yet, newest first, with what each of them changed. */
+  async commits(): Promise<ShownCommit[]> {
+    const s = await this.#state();
+    const now = new Map<string, string | null>();
+    const out: ShownCommit[] = [];
+    for (const c of s.commits) {
+      if (c.onto) now.clear();
+      const files = Object.entries(c.changes).map(([path, after]) => ({ path, before: now.has(path) ? now.get(path) : c.old?.[path], after }));
+      for (const f of files) now.set(f.path, f.after);
+      // A merge repeats what the commits before it say.
+      out.push({ message: c.message, at: c.at, ...(c.onto ? { merge: true, files: [] } : { files }) });
+    }
+    return out.reverse();
+  }
+
+  /** The newest commit seen on GitHub. */
+  async newest(): Promise<string> {
+    return (await this.#state()).remote.id;
+  }
+
+  /** What a pull would bring: the commits on GitHub, newest first, and how they change this journal's files. */
+  async incoming(): Promise<{ at: string; commits: ShownCommit[]; files: Change[] }> {
+    const { base, remote, ...s } = await this.#state();
+    if (base.id === remote.id) return { at: remote.id, commits: [], files: [] };
+    const { api } = this.#o;
+    const here = new Map((await this.#files()).map((f) => [f.path, f]));
+    const mine = ahead({ base, remote, ...s });
+    const named = namedByInclude(Object.fromEntries([...here].map(([p, f]) => [p, f.text])));
+    const paths = [...new Set([...Object.keys(base.files), ...Object.keys(remote.files)])]
+      .filter((p) => base.files[p] !== remote.files[p] && remote.modes[p] !== '120000' && (here.has(p) || mine.has(p) || this.#o.belongs(p) || named(p)))
+      .sort();
+    const text = async (id: string | undefined, f?: StoredFile) => (!id ? null : f?.baseRev === id ? f.base! : api.blob(id));
+    const files = await Promise.all(paths.map(async (path) => ({ path, before: await text(base.files[path], here.get(path)), after: await text(remote.files[path]) })));
+    type Listed = { commits?: { commit: { message: string; author: { name: string; date: string } | null }; parents: unknown[] }[] };
+    const { commits = [] } = await api.request<Listed>(`compare/${base.id}...${remote.id}?per_page=100`).catch((e: unknown): Listed => {
+      if (e instanceof RemoteError && e.status === 404) return {}; // the history was rewritten
+      throw e;
+    });
+    return {
+      at: remote.id,
+      files,
+      commits: commits.map(({ commit: c, parents }) => ({ message: c.message, at: Date.parse(c.author?.date ?? ''), by: c.author?.name ?? '', merge: parents.length > 1, files: [] })).reverse(),
+    };
+  }
+
   async commit(paths: string[], message: string): Promise<void> {
     const files = (await this.#files()).filter((f) => f.dirty && paths.includes(f.path));
     if (!files.length) throw new Error('Nothing to commit');
     const changes = Object.fromEntries(files.map((f) => [f.path, f.deleted ? null : f.text]));
     const ids = new Map(await Promise.all(files.map(async (f) => [f.path, f.deleted ? null : await blobId(f.text)] as const)));
     // The commit first: cut short here, the files still show as changed. The other way round they'd never be pushed.
-    await this.#update((s) => ({ ...s, commits: [...s.commits, { message: message.trim(), at: this.#now(), changes }] }));
+    await this.#update((s) => {
+      const known = ahead(s);
+      const old = Object.fromEntries(files.filter((f) => !known.has(f.path)).map((f) => [f.path, f.baseRev === null ? null : f.base]));
+      return { ...s, commits: [...s.commits, { message: message.trim(), at: this.#now(), changes, old }] };
+    });
     await this.#o.store.updateFiles!(this.#o.vaultId, (cur) => {
       const out = new Map<string, StoredFile | null>();
       for (const [path, text] of Object.entries(changes)) {

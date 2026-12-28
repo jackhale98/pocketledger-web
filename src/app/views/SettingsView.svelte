@@ -2,7 +2,7 @@
   import { app } from '../state/app.svelte';
   import { bank } from '../state/bank.svelte';
   import { settings } from '../state/settings.svelte';
-  import { router } from '../state/router.svelte';
+  import { href, router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
   import { changeEndings, syncState } from '../state/sync.svelte';
   import { persistStorage, isIOS, isStandalone } from '$lib/pwa/register';
@@ -14,7 +14,6 @@
   import { bookFilter, guessSets } from '../lib/books';
   import type { Books } from '$lib/contracts/storage';
   import Sheet from '../components/Sheet.svelte';
-  import SyncSettings from '../components/SyncSettings.svelte';
   import Connect from '../components/Connect.svelte';
   import { findMain } from '../components/MainFile.svelte';
 
@@ -248,8 +247,8 @@
   {/if}
 </section>
 
-{#if app.vault && !app.isDemo}
-  <SyncSettings />
+{#if app.vault?.remote}
+  <p class="sm"><a href={href('sync')}>Sync with {app.vault.remote.kind === 'dropbox' ? 'Dropbox' : 'GitHub'}: what changed, and how it is saved</a></p>
 {/if}
 
 <section aria-labelledby="b-h">

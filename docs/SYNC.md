@@ -311,7 +311,7 @@ responses cacheable for 60 s).
 works on the same `VaultStore.files` as the automatic mode. There `text` is the working
 copy, `base` the file as last committed here, `baseRev` its git blob id and `dirty` "not
 committed". The setting `git:<vaultId>` adds the commits not pushed (message, time, new
-texts), the newest commit on GitHub that is part of this copy (`base`) and the branch as
+texts, and the old ones of files no earlier commit changed), the newest commit on GitHub that is part of this copy (`base`) and the branch as
 last seen (`remote`).
 
 * `begin()` takes over from a finished automatic sync, only if every file is exactly the
@@ -325,6 +325,13 @@ last seen (`remote`).
 * `push` looks at the branch first, makes blobs, trees and commits, then moves the branch
   with `force: false`. Before that last call it stores the new commit's id. If the answer is
   lost, the next `fetch` finds that commit in the branch and counts the push as done.
+
+* `commits` gives what each unpushed commit changed, without the network. `incoming` gives
+  the commits and files a pull would bring, downloads only the texts this device doesn't
+  have, and changes nothing.
+
+`diffLines` (`src/lib/git/diff.ts`) compares whole entries first and lines only inside an
+entry that changed (D-043).
 
 ### Other hosts, by hand (proxy)
 

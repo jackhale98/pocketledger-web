@@ -2,11 +2,12 @@
   import { href } from '../state/router.svelte';
   import { app } from '../state/app.svelte';
   import { bank } from '../state/bank.svelte';
-  import { syncState } from '../state/sync.svelte';
   import Icon from '../components/Icon.svelte';
+  import SyncNote from '../components/SyncNote.svelte';
   import VaultSwitcher from '../components/VaultSwitcher.svelte';
   let { items }: { items: readonly { view: string; label: string }[] } = $props();
   const DESC: Record<string, string> = {
+    sync: 'What changed, and saving it to Dropbox or GitHub',
     statements: 'Balance sheet, income statement, cash flow',
     recurring: 'Rent, salary, goals: what repeats',
     import: 'New entries from your bank, or from a file',
@@ -15,7 +16,7 @@
     files: 'The journal itself, as text',
     check: 'hledger’s stricter checks',
     console: 'Type an hledger command',
-    settings: 'Journals, sync, display',
+    settings: 'Journals, display, privacy',
   };
 </script>
 
@@ -25,7 +26,7 @@
     <li>
       <a href={href(n.view)}>
         <span><strong>{n.label}</strong><small class="muted">{DESC[n.view] ?? ''}</small></span>
-        {#if n.view === 'settings' && (syncState.status === 'error' || syncState.status === 'signin')}<mark>Sync needs a look</mark>{/if}
+        {#if n.view === 'sync'}<SyncNote />{/if}
         {#if n.view === 'import' && bank.rows.length}<mark>{bank.rows.length} new</mark>{/if}
         <Icon name="chevron-right" size={18} />
       </a>

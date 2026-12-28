@@ -11,13 +11,14 @@ import { DropboxProvider, DropboxSession } from '$lib/dropbox';
 // Not from '$lib/git': its index brings the git library along, which only proxied repositories need.
 import { GitHubRestProvider } from '$lib/git/github-rest';
 import { GitHubSession } from '$lib/git/github-session';
-import type { GitHubWorkspace, Settled } from '$lib/git/github-workspace';
+import type { Change, GitHubWorkspace, Settled } from '$lib/git/github-workspace';
 import type { IsoGitWorkspace } from '$lib/git/workspace';
 import { TabCoordinator } from '$lib/pwa/tabs';
 import { authConfig, dropboxAppKey } from '$lib/config';
 import { belongsTo, hasEnding, makeSnapshot } from '$lib/vault';
 import { persistStorage } from '$lib/pwa/register';
 import { app } from './app.svelte';
+import { router } from './router.svelte';
 import { toasts } from './toast.svelte';
 
 class SyncState {
@@ -33,6 +34,17 @@ class SyncState {
   invalid = $state.raw<{ path: string; message: string }[]>([]);
   /** By hand: what is not committed, and commits to push and to pull. */
   git = $state.raw<{ changed: { path: string; status: string }[]; ahead: number; behind: number } | null>(null);
+
+  /** What is left to do, in words. */
+  get waiting(): string[] {
+    const g = this.git;
+    const all = [[g?.changed.length, 'to commit'], [g?.behind, 'to pull'], [g?.ahead, 'to push'], [this.pending, 'to upload']] as const;
+    return all.flatMap(([n, what]) => (n ? [`${n} ${what}`] : []));
+  }
+  /** Nothing gets any further before the person looks at it. */
+  get stuck(): boolean {
+    return ['error', 'signin', 'gone', 'permission'].includes(this.status) || !!this.conflicts.length || !!this.invalid.length;
+  }
 }
 export const syncState = new SyncState();
 
@@ -77,8 +89,9 @@ function report(r: Pick<SyncResult, 'conflicts' | 'invalid' | 'duplicates'>) {
   syncState.lastSync = Date.now();
   syncState.conflicts = r.conflicts;
   syncState.invalid = r.invalid;
-  if (r.conflicts.length) toasts.show('The same entry was changed in two places. Choose which to keep in Settings → Sync.', { tone: 'error' });
-  else if (r.invalid.length) toasts.show('Changes from elsewhere leave the journal with an error, so uploads are paused. See Settings → Sync.', { tone: 'error' });
+  const action = { label: 'Open Sync', run: () => router.go('sync') };
+  if (r.conflicts.length) toasts.show('The same entry was changed in two places. Choose which to keep.', { tone: 'error', action });
+  else if (r.invalid.length) toasts.show('Changes from elsewhere leave the journal with an error, so uploads are paused.', { tone: 'error', action });
   for (const d of r.duplicates) {
     const title = d.text.split('\n')[0]!.replace(/\s*[;|].*$/, '');
     toasts.show(`“${title}” was added in two places and kept once.`, {
@@ -193,6 +206,7 @@ function stopProvider() {
   provider = null;
   gitWs = null;
   syncState.git = null;
+  syncState.lastSync = null;
   syncState.conflicts = [];
   syncState.invalid = [];
 }
@@ -311,6 +325,7 @@ export async function refreshGit(fetch = false) {
     const [changed, ab] = await Promise.all([ws.status(), ws.aheadBehind()]);
     if (ws === gitWs) syncState.git = { changed, ...ab };
     if (!fetch || ws !== gitWs) return;
+    if (navigator.onLine) syncState.lastSync = Date.now();
     syncState.message = '';
     if (syncState.status === 'signin' || syncState.status === 'error') syncState.status = 'idle';
   } catch (e) {
@@ -322,6 +337,27 @@ function gitFailed(e: unknown) {
   syncState.status = offline ? 'offline' : e instanceof RemoteAuthError ? 'signin' : 'error';
   syncState.message = offline ? 'You are offline. Commits wait here until you can push them.' : (e as Error).message;
 }
+
+// ---- what changed, for the person to look at
+
+/** Files changed here and not committed, or not uploaded yet, as they were and as they are. */
+export async function changedHere(): Promise<Change[]> {
+  const store = app.getStore();
+  if (!store || !app.vault) return [];
+  if (gitWs && 'readFiles' in gitWs) {
+    const ws = gitWs;
+    return Promise.all((await ws.status()).map(async ({ path }) => ({ path, ...(await ws.diff(path)) })));
+  }
+  const files = await store.listFiles(app.vault.id);
+  return files.filter((f) => f.dirty).map((f) => ({ path: f.path, before: f.base, after: f.deleted ? null : f.text }));
+}
+/** The commits not pushed yet. Null for a clone, which can't say. */
+export const unpushed = async () => (gitWs && 'commits' in gitWs ? gitWs.commits() : null);
+/** What a pull would bring. Null for a clone. */
+export const incoming = async () => (gitWs && 'incoming' in gitWs ? gitWs.incoming() : null);
+/** The newest commit seen on GitHub, to tell whether what `incoming` said is old. */
+export const newest = async () => (gitWs && 'newest' in gitWs ? gitWs.newest() : null);
+
 export async function gitCommit(message: string) {
   if (!gitWs || !syncState.git) return;
   try {

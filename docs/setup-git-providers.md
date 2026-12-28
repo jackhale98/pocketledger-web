@@ -24,7 +24,7 @@ Create a **fine-grained** token at
 * **Repository access**: *Only select repositories* → your ledger repository.
 * **Repository permissions**: **Contents: Read and write**. (Metadata:
   Read-only is added automatically.) Nothing else.
-* Expiration: your choice; when GitHub starts refusing it, Settings → Sync asks
+* Expiration: your choice; when GitHub starts refusing it, the Sync page asks
   for a new one.
 
 A classic token with the `repo` scope also works but grants access to all
@@ -68,8 +68,9 @@ github.com only; repositories with more than ~100 000 files are refused
 
 ## By hand on GitHub
 
-The same token, and nothing to deploy. Changes stay on the device. Settings → Sync
-lists the changed files and has **Commit**, **Pull** and **Push**:
+The same token, and nothing to deploy. Changes stay on the device. The **Sync** page
+(the branch icon at the top on a phone, first under *Reports* on a wide screen) lists the
+changed files and has **Commit**, **Pull** and **Push**. Its number says what is waiting:
 
 * **Commit** records all changed files with your message. It works offline.
 * **Pull** brings in what others pushed. If you have commits that are not pushed, a
@@ -78,11 +79,16 @@ lists the changed files and has **Commit**, **Pull** and **Push**:
 * **Push** makes your commits on GitHub, with their messages and times, and moves the
   branch. It never forces. If GitHub has newer commits, pull first.
 
+Open a file to see what changed in it: before you commit, in each commit you have not
+pushed, and in what others pushed, before you pull it (**See what is new**, which downloads
+the changed files but does not touch yours). **Show changes** opens all of them, and is
+remembered on this device.
+
 Commits carry the name on your GitHub account and the private address GitHub gives
 everyone (`…@users.noreply.github.com`). They are not signed. A branch that takes changes
 only through pull requests refuses the push and says so.
 
-A journal that is connected already can change over: **Settings → Sync → Commit by hand
+A journal that is connected already can change over: **Sync → Commit by hand
 instead**, and back once everything is pushed. When you start a *new* journal in an
 empty place, its first file is uploaded at once.
 
@@ -182,7 +188,7 @@ and run the *Deploy to GitHub Pages* workflow again.
 the worker with a refresh token that works once and lasts six months, so someone
 who opens the app now and then stays signed in. Both are kept only in that
 browser, with the journal, and are deleted with it. If GitHub stops accepting
-them, edits wait on the device and Settings → Sync offers to sign in again. To
+them, edits wait on the device and the Sync page offers to sign in again. To
 withdraw access: GitHub → Settings → Applications.
 
 An app can use only what it was given *and* the person signed in may use, so an

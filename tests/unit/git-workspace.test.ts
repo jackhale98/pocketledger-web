@@ -104,9 +104,9 @@ describe('IsoGitWorkspace', () => {
     expect(await ws.diff('2026.journal')).toEqual({ before: Y2026, after: edited });
     expect(await ws.diff('prices/2026.prices')).toEqual({ before: null, after: 'P 2026-01-01 EUR 1.1 USD\n' });
     expect(await ws.diff('main.journal')).toEqual({ before: MAIN, after: null });
-    const hunks = diffLines(Y2026, edited);
+    const { hunks } = diffLines(Y2026, edited);
     expect(hunks).toHaveLength(1);
-    expect(hunks[0]!.lines.filter((l) => l.kind !== 'context').map((l) => `${l.kind} ${l.text}`)).toEqual([
+    expect(hunks[0]!.filter((l) => l.kind !== 'context').map((l) => `${l.kind} ${l.text}`)).toEqual([
       'remove 2026-01-02 two',
       'add 2026-01-02 TWO',
     ]);

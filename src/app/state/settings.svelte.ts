@@ -21,6 +21,8 @@ export interface Settings {
   hideAmounts: boolean;
   /** Always write whole account names ("expenses:food") instead of the last part. */
   fullNames: boolean;
+  /** Open every file on the Sync page to show what changed in it. */
+  showChanges: boolean;
   /** First day of the tax or financial year, MM-DD ('01-01' = calendar year). */
   yearStart: string;
 }
@@ -36,6 +38,7 @@ const defaults: Settings = {
   perfOverlay: false,
   hideAmounts: false,
   fullNames: false,
+  showChanges: false,
   yearStart: '01-01',
 };
 
