@@ -278,7 +278,7 @@
   .back { margin-left: -12px; }
   .top-actions { display: flex; align-items: center; }
   .top-actions a { position: relative; text-decoration: none; }
-  .flag { position: absolute; top: 2px; right: -3px; box-shadow: 0 0 0 2px var(--bg); min-width: 17px; padding: 0 4px; background: var(--hi); color: var(--hi-text); font-size: 0.6875rem; font-weight: 600; line-height: 17px; text-align: center; border-radius: var(--radius); }
+  .flag { position: absolute; bottom: 4px; right: -2px; box-shadow: 0 0 0 2px var(--bg); min-width: 17px; padding: 0 4px; background: var(--hi); color: var(--hi-text); font-size: 0.6875rem; font-weight: 600; line-height: 17px; text-align: center; border-radius: var(--radius); }
   .updating { font-size: var(--fs-xs); color: var(--text-3); margin-right: 6px; }
   main { flex: 1; padding: 6px var(--gutter) calc(var(--nav-h) + 32px + var(--safe-b)); width: 100%; max-width: 1080px; outline: none; }
   .banner { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; padding: 8px var(--gutter); font-size: var(--fs-s); }
@@ -309,9 +309,14 @@
   .plus { justify-self: center; width: 50px; height: 50px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-text); display: grid; place-items: center; }
   .plus:disabled { opacity: 0.45; }
 
+  /* Up to five icons next to a title. */
+  @media (max-width: 400px) {
+    .top-actions > :global(.icon-btn) { width: 38px; min-width: 0; }
+  }
   @media (max-width: 359px) {
     .tabbar a { font-size: 0.6875rem; letter-spacing: -0.02em; }
     .topbar h1 { font-size: var(--fs-l); }
+    .top-actions > :global(.icon-btn) { width: 36px; }
   }
 
   @media (min-width: 960px) {

@@ -138,6 +138,21 @@ test('what changed: before committing, before pushing and before pulling', async
   expect(await lines()).toBe(0);
 });
 
+test('the icon leaves room for every page title on a small phone', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'the icon is for phones');
+  repo = new GitHubRepo({ 'main.journal': MAIN, 'b.journal': COFFEE });
+  await connect(page, repo, true);
+  await expect(rows(page)).toHaveCount(3);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 640 });
+    for (const view of ['transactions', 'statements', 'recurring', 'reports/investments', 'sync']) {
+      await go(page, view);
+      await expect(way(page)).toBeVisible();
+      await expect.poll(() => page.getByRole('heading', { level: 1 }).evaluate((h) => h.scrollWidth - h.clientWidth), `${view} at ${width}`).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
 test('a journal that is not kept elsewhere: the page says so, and no icon takes up room', async ({ page, isMobile }) => {
   await openDemo(page);
   if (isMobile) await expect(way(page)).toHaveCount(0);
