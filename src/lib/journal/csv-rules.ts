@@ -204,3 +204,11 @@ export function alreadyImported(preview: Txn[], existing: Txn[], bankPosting: (t
   });
   return out;
 }
+
+const OWN_ACCOUNT = /^account1[ \t:]+(.*\S)[ \t]*$/gm;
+/** The one account these rules put every entry in, or null when they work it out per entry. */
+export function ownAccount(rules: string): string | null {
+  const all = [...rules.matchAll(OWN_ACCOUNT)];
+  return all.length === 1 && !all[0]![1]!.includes('%') ? all[0]![1]! : null;
+}
+export const withOwnAccount = (rules: string, account: string): string => rules.replace(OWN_ACCOUNT, () => `account1 ${account}`);

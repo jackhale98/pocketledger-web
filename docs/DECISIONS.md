@@ -657,3 +657,44 @@ the same form as a mortgage payment.
 **Consequences.** The simple form never drops anything: `quickOrder` returns nothing for an
 entry it can't show whole. Unfinished work is kept per entry (five at most), since opening another entry
 beside the list no longer blocks the page.
+
+## D-045 Suggestions from past entries
+
+**Context.** Rules sort what they know, but each one had to be thought of. The journal already
+says where hundreds of entries went. The question was whether to train a model on it.
+
+**Decision.** A small memory rather than a neural network (`src/lib/learn/memory.ts`, no
+libraries). It looks up past entries whose words are like the new one's, counts rare words for
+more than common ones, and lets the entries vote: more alike, more recent, the same account and
+a similar amount weigh more. A household has a few hundred to a few thousand entries, too few to
+train a network well and exactly enough to look up, and every answer can say which entries it
+comes from.
+
+- **Where it lives.** It is made from the open journal on the device, in milliseconds, and kept
+  only in memory. Nothing is stored, synced or sent. It reads up to 3,000 entries.
+- **It suggests; people decide.** On the import pages nothing is put in a category until a
+  suggestion is accepted, one by one or all at once. The simple form fills one in only for a name
+  without an entry of its own, says why, and never over a choice. Only accounts already in use are
+  suggested. hledger's rules come first: an entry they sort gets no suggestion.
+- **How sure is sure enough** is set per journal: it is tried on the last 400 entries, each time
+  knowing only the ones before, and stays quiet below the certainty at which nine in ten were
+  right. *Settings* shows the result, and turns it off.
+- **Rules.** The categories chosen for a statement become rules on offer, with the text they look
+  for and how often it was seen. A rule is offered only if it would have caught nothing that went
+  elsewhere, here or in past entries. Till numbers, dates, towns and streets are left out; what is
+  left is the bank's exact text. They are plain hledger CSV rules in the same file as before, so
+  the command line reads the next statement the same way without any of this.
+- **Whose statement it is.** A new file's `account1` is the account where entries like most of
+  its lines are, and is shown above the list, where it can be changed. Before, it was the busiest
+  bank account, also for a card's statement.
+- **Splitting.** An entry can be divided between categories before it is added. The last part is
+  whatever is left, so it always adds up.
+
+**How good it is.** Measured in `tests/unit/learn.test.ts` on a made-up household with messy bank
+texts: an answer for about 84% of entries, 98% of them right. By hand on published examples,
+which are not in this repository: Beancount's example journal 393 of 400 answered, 392 right;
+a generated set of US bank formats (DoDataThings/us-bank-transaction-categories-v2) 94 to 98% answered
+for a household's usual shops, 46% when every name is new, over 99% of the answers right. Generated data is tidier than life; the figure in Settings is the one that counts.
+
+**Not included.** Learning from other people's journals, guessing from what a shop's name means,
+and suggesting for entries already in the journal.

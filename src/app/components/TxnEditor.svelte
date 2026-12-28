@@ -7,10 +7,12 @@
   import { dec, formatAmount, styleFor } from '$lib/engine/decimal';
   import { entryMark, markOf, setMarks } from '$lib/journal/status';
   import { getTag, setTag } from '$lib/journal/tags';
-  import { splitDescription } from '../lib/names';
+  import type { Suggestion } from '$lib/learn/memory';
+  import { reason, splitDescription } from '../lib/names';
   import { makeSnapshot } from '$lib/vault';
   import { app, SaveError } from '../state/app.svelte';
   import { editor } from '../state/editor.svelte';
+  import { learned } from '../state/learned.svelte';
   import { toasts } from '../state/toast.svelte';
   import { balanceOf, journalAmount, parseAmountInput, todayISO, toJournalNumber, withTypedZeros } from '../lib/amounts';
   import Sheet from './Sheet.svelte';
@@ -78,7 +80,9 @@
   let mine = $state<Mine>({ ...NOTHING });
   let noteOpen = $state(false);
   /** Where the last fill-in came from, and its lines when the simple form can't show them. */
-  let like = $state<{ date: string; split: PostingDraft[] | null } | null>(null);
+  let like = $state<{ date: string; split: PostingDraft[] | null; others?: Suggestion } | null>(null);
+  /** A category filled in from entries that are only like this one: it goes when the name changes. */
+  let supposed = '';
   /** The form and text as opened: anything different is unfinished work. */
   let pristine = '';
   /** The form as it was when the text was last made from it (or it from the text). */
@@ -191,6 +195,7 @@
     quick = false;
     like = null;
     mine = { ...NOTHING };
+    supposed = '';
     noteOpen = false;
     raw = editor.rawMode;
     applyDraft({ date: todayISO(), description: '', postings: [] });
@@ -216,6 +221,7 @@
       if (usual) rows[1]!.account = usual;
       kind = 'spent';
       mine = { ...NOTHING };
+      supposed = '';
     }
     inStep = pristine = JSON.stringify(formNow());
     untouched = editor.initial || isEdit ? '' : linesNow();
@@ -281,7 +287,7 @@
       const re = payee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       prev = (await app.engine.transactions({ query: [`desc:^${re}`] }).catch(() => [])).filter(same).pop();
     }
-    if (quick) return likeLast(prev);
+    if (quick) return prev ? likeLast(prev) : likeOthers(payee);
     if (!prev || (linesNow() !== untouched && rows.some((r) => r.account || r.amount || r.note))) return;
     // From its own text: what was written, without amounts hledger worked out or lines added by rules.
     const text = app.sourceText(prev);
@@ -324,6 +330,29 @@
     } catch {
       /* unusual text: leave the form as it is */
     }
+  }
+  /** A new name: the category of entries that look like it, when they agree. Who paid how stays open. */
+  function likeOthers(payee: string) {
+    like = null;
+    const side = kind === 'received' ? 1 : 0;
+    const own = side ? mine.from : mine.to;
+    if (supposed && !own && rows[side]!.account === supposed) rows[side]!.account = '';
+    supposed = '';
+    if (own || kind === 'moved') return;
+    const p = parsed[0];
+    const amount = mine.kind && p?.quantity ? Number(p.quantity) * (side ? 1 : -1) : 0;
+    const types = mine.kind ? (side ? 'R' : 'X') : 'XR';
+    const s = learned.suggest({ text: payee, account: '', commodity: p?.commodity ?? defaultCommodity, amount, date }, (a) => types.includes(app.typeOf(a) ?? '-'));
+    if (!s) return;
+    if ((app.typeOf(s.category) === 'R') !== (side === 1)) {
+      // Money in instead of out: the account it was to be paid with is the one it goes into.
+      kind = side ? 'spent' : 'received';
+      rows[side]!.account = rows[1 - side]!.account;
+      mine = { ...mine, to: mine.from, from: mine.to };
+      rows[1 - side]!.account = s.category;
+    } else rows[side]!.account = s.category;
+    supposed = s.category;
+    like = { date: '', split: null, others: s };
   }
   function useSplit() {
     rows = like!.split!.map(rowFrom);
@@ -586,13 +615,13 @@
     <form class="form quick" onsubmit={(e) => { e.preventDefault(); if (canSave) void save(); }}>
       <QuickForm bind:lines={rows} bind:kind bind:mine bind:date bind:description usual={defaultCommodity} onwho={autofill}>
         {#snippet hint()}
-          <p class="small muted" role="status">{#if like?.split}Last time, on {dayMonth(like.date)}, this had {like.split.length} lines. <button type="button" class="link" onclick={useSplit}>Fill them in</button>{:else if like}Filled in like last time, on {dayMonth(like.date)}{/if}</p>
+          <p class="small muted" role="status">{#if like?.split}Last time, on {dayMonth(like.date)}, this had {like.split.length} lines. <button type="button" class="link" onclick={useSplit}>Fill them in</button>{:else if like?.others}{app.label(like.others.category)}, {reason(like.others, description)}{:else if like}Filled in like last time, on {dayMonth(like.date)}{/if}</p>
         {/snippet}
       </QuickForm>
       {@render part()}
       {#if noteOpen}<label class="field"><span>Note</span><textarea class="input note" rows={Math.max(1, comment.split('\n').length)} bind:value={comment}></textarea></label>{/if}
       <div class="links">
-        <button type="button" class="link" onclick={split}>Split it</button>
+        <button type="button" class="link" onclick={split}>Split between {kind === 'moved' ? 'accounts' : 'categories'}</button>
         {#if !noteOpen}<button type="button" class="link" onclick={() => (noteOpen = true)}>Add a note</button>{/if}
         <button type="button" class="link" onclick={allFields}>All fields</button>
       </div>

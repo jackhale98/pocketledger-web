@@ -138,7 +138,7 @@
 <div>
   <div class="who">
     <div class="field"><label class="label" for="q-who">{kind === 'moved' ? 'Description' : 'Who'}</label>
-      <Autocomplete id="q-who" label={kind === 'moved' ? 'Description' : 'Who'} bind:value={description} options={app.payees} placeholder={kind === 'spent' ? 'Shop or person' : kind === 'received' ? 'Who paid you' : 'What to call it'} settle onpick={onwho} max={5} />
+      <Autocomplete id="q-who" label={kind === 'moved' ? 'Description' : 'Who'} bind:value={description} options={app.payees} placeholder={kind === 'spent' ? 'Shop or person' : kind === 'received' ? 'Who paid you' : 'What to call it'} settle onpick={onwho} onnew={onwho} max={5} />
     </div>
     <label class="btn when"><Icon name="calendar" size={18} /><span aria-hidden="true">{when}</span><input type="date" aria-label="Date" required bind:value={date} onclick={openDate} /></label>
   </div>

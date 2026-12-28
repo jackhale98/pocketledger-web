@@ -134,7 +134,7 @@ test('connect a bank: entries typed already are matched, a transfer is one entry
   await expect(rows(page).first()).toBeVisible({ timeout: 30_000 });
   await go(page, 'import');
   await page.getByRole('button', { name: 'Check now' }).click();
-  await expect(entry(page, 'CITY CINEMA 7')).toContainText('fun');
+  await expect(entry(page, 'CITY CINEMA 7').getByRole('button', { name: 'Fun', exact: true })).toBeVisible();
   await go(page, 'transactions');
   await page.getByRole('link', { name: '1 new from your bank' }).click();
   await page.getByRole('button', { name: 'Add 1', exact: true }).click();
@@ -211,4 +211,40 @@ test('the same bank entry added on two devices is pointed out, and a copy of an 
   await go(page, 'import');
   await page.getByRole('button', { name: 'Show them' }).click();
   await expect(rows(page)).toHaveCount(2);
+});
+
+test('suggestions, a split and a rule for entries from the bank', async ({ page }) => {
+  const bank = new FakeBank(page);
+  bank.checking.push({ id: 'T4', ago: 3, amount: '-31.75', description: 'GREEN MARKET #207' });
+  await bank.start();
+  const visits = [58, 50, 44, 37, 33].map((ago, i) => `${day(ago)} Green Market\n    expenses:food         $${20 + i}.00\n    assets:checking\n`).join('\n');
+  await openFiles(page, { 'main.journal': `account expenses:books\naccount expenses:gifts\n\n${JOURNAL}\n${visits}` });
+  await go(page, 'import');
+  await page.getByRole('button', { name: 'Connect your bank' }).click();
+  await sheet(page).getByLabel('Setup token').fill(TOKEN);
+  await sheet(page).getByRole('button', { name: 'Connect', exact: true }).click();
+  await sheet(page).getByRole('combobox', { name: 'Account for Travel Visa (9001)' }).fill('liabilities:visa');
+  await page.keyboard.press('Escape');
+  await sheet(page).getByLabel('Bring in entries from').fill(day(30));
+  await sheet(page).getByRole('button', { name: 'Save' }).click();
+  await expect(sheet(page)).toBeHidden();
+
+  await entry(page, 'GREEN MARKET #207').getByRole('button', { name: /^Use Food for / }).click();
+  await entry(page, 'BOOKSHOP').getByRole('button', { name: 'Choose a category' }).click();
+  await page.getByRole('combobox', { name: 'Category' }).fill('expenses:books');
+  await page.getByRole('button', { name: 'Split between categories' }).click();
+  await page.getByRole('textbox', { name: 'Amount 1' }).fill('40');
+  await page.getByRole('combobox', { name: 'Category 2' }).fill('expenses:gifts');
+  await page.getByRole('button', { name: 'Set categories' }).click();
+  await expect(entry(page, 'BOOKSHOP').getByRole('button', { name: 'Books and Gifts' })).toBeVisible();
+
+  const panel = page.getByRole('region', { name: 'Remember for next time' });
+  await expect(panel.getByRole('checkbox', { name: /^GREEN MARKET goes to Food/ })).toBeChecked();
+  await panel.getByRole('button', { name: 'Make 1 rule' }).click();
+  await expect(panel.getByRole('status')).toContainText('1 rule added to import/simplefin.csv.rules');
+  await page.getByRole('button', { name: /^Add \d and match 1$/ }).click();
+  await expect(page.getByText('Nothing new.')).toBeVisible();
+  const text = await source(page, 'main.journal');
+  expect(text).toMatch(/BOOKSHOP.*\n {4}liabilities:visa .*\$-65\.40 .*bank-id: T1\n {4}expenses:books +\$40(\.00)?\n {4}expenses:gifts +\$25\.40?\n/);
+  expect(await source(page, 'import/simplefin.csv.rules')).toContain('if %description GREEN MARKET\n  account2 expenses:food\n');
 });

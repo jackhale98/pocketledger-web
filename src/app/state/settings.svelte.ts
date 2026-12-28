@@ -24,6 +24,8 @@ export interface Settings {
   fullNames: boolean;
   /** Open every file on the Sync page to show what changed in it. */
   showChanges: boolean;
+  /** Suggest categories from the journal's past entries. */
+  suggest: boolean;
   /** The symbols a person chose for accounts, by full account name. */
   symbols: Record<string, Choice>;
   /** First day of the tax or financial year, MM-DD ('01-01' = calendar year). */
@@ -42,6 +44,7 @@ const defaults: Settings = {
   hideAmounts: false,
   fullNames: false,
   showChanges: false,
+  suggest: true,
   symbols: {},
   yearStart: '01-01',
 };

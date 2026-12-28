@@ -1,3 +1,5 @@
+import { words, type Suggestion } from '$lib/learn/memory';
+
 // Plain names for accounts: the shortest ending that no other account shares,
 // so "expenses:food:groceries" reads "groceries" until something else ends that way too.
 
@@ -42,4 +44,11 @@ export const subline = (note: string, ...where: string[]): string => {
 export function aboutLine(note: string, where: string): string {
   const line = subline(note, where);
   return note && line.startsWith(note) ? line : capital(line);
+}
+
+const same = (a: string, b: string) => words(a).join(' ') === words(b).join(' ');
+/** Why a category is suggested for `text`: "as 9 times before", "as 5 of 6 times for Corner Cafe". */
+export function reason(s: Suggestion, text: string): string {
+  const times = s.of > s.count ? `${s.count} of ${s.of} times` : s.count === 1 ? 'once' : s.count === 2 ? 'twice' : `${s.count} times`;
+  return same(s.like, text) ? `as ${times} before` : `as ${times} for ${plainDescription(s.like)}`;
 }

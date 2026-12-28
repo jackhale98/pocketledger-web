@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
   import { bank } from '../state/bank.svelte';
+  import { learned } from '../state/learned.svelte';
   import { settings } from '../state/settings.svelte';
   import { href, router } from '../state/router.svelte';
   import { toasts } from '../state/toast.svelte';
@@ -298,6 +299,7 @@
   </fieldset>
   <label class="check"><input type="checkbox" checked={settings.v.fullNames} onchange={(e) => settings.set('fullNames', (e.currentTarget as HTMLInputElement).checked)} /> <span>Full account names<small class="muted">expenses:food:groceries instead of groceries</small></span></label>
   <label class="check"><input type="checkbox" checked={settings.v.dateOrder} onchange={(e) => settings.set('dateOrder', (e.currentTarget as HTMLInputElement).checked)} /> <span>Keep new entries in date order<small class="muted">Otherwise they go at the end of the file.</small></span></label>
+  <label class="check"><input type="checkbox" checked={settings.v.suggest} onchange={(e) => settings.set('suggest', (e.currentTarget as HTMLInputElement).checked)} /> <span>Suggest categories from past entries<small class="muted">Learned from this journal, on this device. Nothing is sent anywhere, and you always have the last word.{#if settings.v.suggest && learned.result.asked >= 30}{' '}Tried on your last {learned.result.asked} entries, one at a time: it had a suggestion for {learned.result.offered}{#if learned.result.offered}, and {learned.result.right === learned.result.offered ? 'every one' : `${learned.result.right} of them`} matched what you chose{/if}.{/if}</small></span></label>
   <fieldset>
     <legend class="label">The tax or financial year starts on</legend>
     <div class="date">

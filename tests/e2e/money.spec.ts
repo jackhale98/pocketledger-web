@@ -311,7 +311,9 @@ test('importing a bank file: categories, "always", balances, notes and real repe
   await expect(list.filter({ hasText: 'groceries' })).toHaveCount(2);
   await page.getByRole('button', { name: /^No category 1/ }).click();
   await expect(list).toHaveCount(1);
-  await list.getByRole('button', { name: 'Choose a category' }).click();
+  // The other coffee in the journal says where this one goes; it can still be chosen by hand.
+  await expect(list.getByRole('button', { name: 'Use Coffee for Cafe Sol' })).toBeVisible();
+  await list.getByRole('button', { name: 'Other' }).click();
   await page.getByRole('combobox', { name: 'Category' }).fill('expenses:coffee');
   await page.getByRole('checkbox', { name: /Always/ }).uncheck();
   await page.getByRole('button', { name: 'Set category' }).click();
@@ -333,7 +335,7 @@ test('importing a bank file: categories, "always", balances, notes and real repe
   await go(page, 'import');
   await page.locator('main input[type=file]').setInputFiles({ name: 'january.csv', mimeType: 'text/csv', buffer: Buffer.from(csv.split('\n')[0] + '\n01/05/2027,GROCER MART #3,-9.00,881.00,r5\n') });
   await expect(list).toHaveCount(1);
-  await expect(list).toContainText('groceries');
+  await expect(list.getByRole('button', { name: 'Groceries' })).toBeVisible();
 });
 
 test('closing a year keeps its statements readable', async ({ page }) => {

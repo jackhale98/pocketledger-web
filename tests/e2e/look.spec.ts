@@ -154,7 +154,7 @@ test('a phone’s Back leaves the list of accounts, not the form', async ({ page
   await page.goBack();
   await expect(dialog(page, 'Paid with')).toBeHidden();
   await expect(d).toBeVisible();
-  await d.getByRole('button', { name: /categories$/ }).click();
+  await d.getByRole('button', { name: /^All \d+ categories$/ }).click();
   await page.keyboard.press('Escape');
   await expect(dialog(page, 'What for')).toBeHidden();
   await expect(d.getByRole('textbox', { name: 'Amount' })).toHaveValue('5');
@@ -169,7 +169,7 @@ test('splitting keeps the total, and a shop that was split last time says so', a
   await d.getByRole('textbox', { name: 'Amount' }).focus();
   await expect(d.getByText(/^Last time, on .+, this had 3 lines\./)).toBeVisible();
   await d.getByRole('group', { name: 'What for' }).getByRole('button', { name: 'Groceries' }).click();
-  await d.getByRole('button', { name: 'Split it' }).click();
+  await d.getByRole('button', { name: 'Split between categories' }).click();
   await expect(d.getByRole('combobox', { name: 'Account 3' })).toHaveValue('liabilities:cards:everyday visa');
   await expect(d.getByRole('textbox', { name: 'Amount 3' })).toHaveValue('-50');
   await d.getByRole('textbox', { name: 'Amount 1' }).fill('35');

@@ -4,15 +4,17 @@
   // (once, or always, which writes the rule), and the chosen ones are added to the journal.
   import type { CsvPreview, Txn } from '$lib/contracts/engine';
   import { writer } from '$lib/journal/writer';
-  import { addCategoryRule, alreadyImported, guessRules } from '$lib/journal/csv-rules';
+  import { addCategoryRule, alreadyImported, guessRules, ownAccount, withOwnAccount } from '$lib/journal/csv-rules';
   import { makeSnapshot } from '$lib/vault';
   import { app, SaveError } from '../state/app.svelte';
+  import { learned } from '../state/learned.svelte';
   import { toasts } from '../state/toast.svelte';
   import { bankOf, importedDraft, type Chosen } from '../lib/imported';
   import { chartCommodity } from '../lib/primary';
   import BankFeed from '../components/BankFeed.svelte';
   import ErrorPanel from '../components/ErrorPanel.svelte';
   import ImportRows from '../components/ImportRows.svelte';
+  import RuleIdeas from '../components/RuleIdeas.svelte';
 
   let csvPath = $state('');
   let uploaded = $state<{ name: string; text: string } | null>(null);
@@ -67,13 +69,23 @@
     const uses = (n: string) => app.txns.filter((t) => t.postings.some((p) => p.account === n)).length;
     return cash.map((a) => a.name).sort((a, b) => uses(b) - uses(a))[0] ?? 'assets:checking';
   };
+  /** The account past entries like these are in. */
+  let likely = $state<string | null>(null);
+  $effect(() => {
+    if (preview && !rulesPath && !rulesEdited) likely = learned.accountOf(preview.txns, bankOf) ?? likely;
+  });
+  const own = $derived(ownAccount(rulesText));
+  const owners = $derived.by(() => {
+    const all = app.accounts.map((a) => a.name).filter((n) => app.isMoney(n) && !app.accounts.some((b) => b.name.startsWith(`${n}:`)));
+    return own && !all.includes(own) ? [own, ...all] : all;
+  });
   /** Where rules worked out here are saved: never over a file that is already there. */
   const newRules = $derived.by(() => {
     let path = `${csvName}.rules`;
     for (let n = 2; app.files[path] != null; n++) path = `${csvName.replace(/(\.[^.]+)?$/, `-${n}$1`)}.rules`;
     return path;
   });
-  const freshRules = () => guessRules(csvText ?? '', { currency: chartCommodity() || '$', account: mainAccount(), dayFirst: dayFirst() });
+  const freshRules = () => guessRules(csvText ?? '', { currency: chartCommodity() || '$', account: likely ?? mainAccount(), dayFirst: dayFirst() });
   $effect(() => {
     const c = csvName;
     if (!c || rulesEdited || csvText == null) return;
@@ -105,6 +117,7 @@
     misfits = false;
     preview = null;
     chosen = {};
+    likely = null;
     error = null;
   }
 
@@ -138,11 +151,13 @@
           return;
         }
         const same = preview && preview.txns.length === p.txns.length;
+        // Which ones are here already depends on whose entries they are.
+        const moved = ownAccount(rules) !== ownAccount(readFrom.rules);
         existing = have;
         preview = p;
         readFrom = { rules, text };
-        if (!same) {
-          chosen = {};
+        if (!same) chosen = {};
+        if (!same || moved) {
           const dup = alreadyImported(p.txns, have, bankOf);
           selected = new Set(p.txns.map((_, i) => i).filter((i) => !dup.has(i)));
         }
@@ -159,6 +174,9 @@
   let chosen = $state<Chosen>({});
   const hasBalances = $derived(!!preview?.txns.some((t, i) => selected.has(i) && t.postings.some((p) => p.assertion)));
 
+  /** Nothing to add, but the rules were changed. */
+  const onlyRules = $derived(selected.size === 0 && rulesEdited && !!rulesText.trim() && rulesText !== app.files[rulesPath || newRules]);
+
   async function doImport(balances = true) {
     if (!preview || !app.vault) return;
     error = null;
@@ -173,9 +191,9 @@
       }
       const rp = rulesPath || newRules;
       if (rulesText.trim()) files[rp] = rulesText;
-      await app.commitFiles(files, `import ${take.length} from ${csvName.split('/').pop()}`, { base });
+      await app.commitFiles(files, take.length ? `import ${take.length} from ${csvName.split('/').pop()}` : `rules for ${csvName.split('/').pop()}`, { base });
       remember(rp);
-      toasts.show(`Added ${take.length} transaction${take.length === 1 ? '' : 's'}`, { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
+      toasts.show(take.length ? `Added ${take.length} transaction${take.length === 1 ? '' : 's'}` : 'Saved the rules', { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
       uploaded = null;
       csvPath = '';
       fresh();
@@ -203,6 +221,13 @@
   <p class="muted sm intro">Download your transactions from your bank as CSV, then choose the file here. You see every entry before anything is added, and the bank file itself is not kept.</p>
 {:else}
   <p class="sm"><strong>{csvName.split('/').pop()}</strong>{#if busy}<span class="muted"> hledger is reading it…</span>{/if} <button class="link" type="button" aria-expanded={showRules} onclick={() => (showRules = !showRules)}>{showRules ? 'Hide how it is read' : 'How it is read'}</button></p>
+  {#if own && preview && !preview.errors.length}
+    <label class="field own"><span class="label">Entries of</span>
+      <select class="input" value={own} onchange={(e) => { rulesText = withOwnAccount(rulesText, e.currentTarget.value); rulesEdited = true; }}>
+        {#each owners as a (a)}<option value={a}>{app.label(a)}</option>{/each}
+      </select>
+    </label>
+  {/if}
 
   {#if showRules || preview?.errors.length}
     <section class="rulesbox">
@@ -232,7 +257,8 @@
         onrule={(pattern, posting, account) => { rulesText = addCategoryRule(rulesText, pattern, posting, account); rulesEdited = true; }}
       >
         {#snippet aside(i)}{#if dupes.has(i)}, <mark>already in your journal</mark>{/if}{/snippet}
-      </ImportRows>{/key}
+      </ImportRows>
+      <RuleIdeas {preview} {chosen} rules={rulesText} file={rulesPath || newRules} onrules={(made) => { rulesText = made.reduce((r, m) => addCategoryRule(r, m.pattern, m.posting, m.account), rulesText); rulesEdited = true; }} />{/key}
 
       {#if error}
         <ErrorPanel title="hledger rejected this; nothing was added" errors={error.errors} />
@@ -244,7 +270,7 @@
             <select class="input" bind:value={targetFile}>{#each journalFiles as f (f)}<option value={f}>{f}</option>{/each}</select>
           </label>
         {/if}
-        <button class="btn primary" type="button" disabled={busy || !current || selected.size === 0 || app.readOnly} onclick={() => doImport()}>Add {selected.size} transaction{selected.size === 1 ? '' : 's'}</button>
+        <button class="btn primary" type="button" disabled={busy || !current || (selected.size === 0 && !onlyRules) || app.readOnly} onclick={() => doImport()}>{#if onlyRules}Save the rules{:else}Add {selected.size} transaction{selected.size === 1 ? '' : 's'}{/if}</button>
       </div>
     {/if}
   {:else if !preview}<div class="skeleton" style="height:200px"></div>{/if}
@@ -252,6 +278,7 @@
 
 <style>
   h2 { padding-top: 16px; border-top: 1px solid var(--border-2); }
+  .own { max-width: 22rem; padding-bottom: 6px; }
   .pick { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 6px 0 10px; }
   .pick .btn { cursor: pointer; }
   .pick .btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }

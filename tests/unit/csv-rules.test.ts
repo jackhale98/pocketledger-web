@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Txn } from '../../src/lib/contracts/engine';
 import { decodePrices, parsePrinted } from '../../src/lib/engine/decode/text';
-import { addCategoryRule, alreadyImported, dateFormat, guessRules, likelyPattern } from '../../src/lib/journal/csv-rules';
+import { addCategoryRule, alreadyImported, dateFormat, guessRules, likelyPattern, ownAccount, withOwnAccount } from '../../src/lib/journal/csv-rules';
+import { ruleIdeas } from '../../src/lib/learn/rules';
 
 const HLEDGER = process.env.HLEDGER_BIN;
 const opts = { currency: '$', account: 'assets:checking' };
@@ -63,6 +64,27 @@ describe.skipIf(!HLEDGER)('guessed rules, read by hledger', () => {
     rules = addCategoryRule(rules, 'COFFEE+CO (MAIN) *9', 2, 'expenses:work');
     rules = addCategoryRule(rules, '#1 Tacos', 2, 'expenses:food');
     expect(convert(csv, rules).map((r) => r.split('|')[3])).toEqual(['expenses:work', 'expenses:food', 'expenses:drinks']);
+  });
+  it('rules worked out from choices catch what they were made for, however the bank writes it', () => {
+    const texts = ['SQ *CORNER CAFE 0411', 'UBER   *EATS', 'A.B. (Main) + Co 12', 'Café [Sol]', 'R&D|Shop', '% Off Store', 'if only', '^Top$ Shop', 'Joe\\s Diner'];
+    const csv = `date,description,amount\n${texts.map((t, i) => `2026-01-0${i + 1},"${t}",-4`).join('\n')}\n`;
+    const want = texts.map((text, i) => ({ text, category: `expenses:c${i}` }));
+    const ideas = ruleIdeas(want, [], []);
+    expect(ideas).toHaveLength(texts.length);
+    const rules = ideas.reduce((r, x) => addCategoryRule(r, x.pattern, 2, x.category), guessRules(csv, opts));
+    expect(convert(csv, rules).map((r) => r.split('|').pop())).toEqual(want.map((w) => w.category));
+  });
+});
+
+describe('whose entries they are', () => {
+  it('is one line of the rules, which can be changed alone', () => {
+    const rules = 'skip 1\naccount1 assets:checking\n\nif Shop\n  account2 expenses:food\n';
+    expect(ownAccount(rules)).toBe('assets:checking');
+    expect(withOwnAccount(rules, 'liabilities:credit card')).toBe(rules.replace('assets:checking', 'liabilities:credit card'));
+  });
+  it('is left alone where the rules say it per entry', () => {
+    expect(ownAccount('account1 assets:%bank\n')).toBeNull();
+    expect(ownAccount('if a\n  account1 x\n\nif b\n  account1 y\n')).toBeNull();
   });
 });
 

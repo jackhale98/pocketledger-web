@@ -37,9 +37,13 @@ GitHub, or a folder on disk.
 - **Bank connection** (optional) — new entries from banks and cards in the US and Canada
   through [SimpleFIN](docs/setup-bank.md), matched with what you typed.
 - **CSV import** — from any bank's file: the columns are worked out for you,
-  each entry gets its category in the preview ("always, for anything containing
-  …" writes the rule), and repeats are recognised. Your own `.csv.rules` work
-  as they are; hledger does the converting.
+  each entry gets its category in the preview, or several with an amount each,
+  and repeats are recognised. Your own `.csv.rules` work as they are; hledger
+  does the converting.
+- **Suggestions** — new entries are compared with the ones in your journal: "Dining,
+  as 9 times before". Learned on your device from your own entries, sent nowhere,
+  and nothing is filled in on import until you say so. The categories you choose can
+  become hledger CSV rules, which you see before they are saved.
 - **Clear and reconcile** — tick entries off in an account's own list, or work
   through a statement: it says what is left to find, points at the entries that
   would make it match, keeps your place, and records the balance once nothing is

@@ -1,6 +1,7 @@
 // What a list of entries read from a bank needs, whether they came in a file or over a connection.
 import type { CsvPreview, Txn } from '$lib/contracts/engine';
 import type { TxnDraft } from '$lib/contracts/writer';
+import { dec } from '$lib/engine/decimal';
 import { parsePrinted } from '$lib/engine/decode/text';
 import { draftFromText } from '$lib/journal/writer';
 import { app } from '../state/app.svelte';
@@ -18,9 +19,26 @@ export function categoryOf(t: Txn): number {
 /** The bank's own posting. */
 export const bankOf = (t: Txn): number => (categoryOf(t) === 0 ? 1 : 0);
 
-/** Categories chosen for single entries, over what the rules say. */
-export type Chosen = Record<number, string>;
-export const accountOf = (p: CsvPreview, chosen: Chosen, i: number) => chosen[i] ?? p.txns[i]!.postings[categoryOf(p.txns[i]!)]?.account ?? '';
+/** Part of an entry, when it is divided between categories: always a plain positive amount. */
+export interface Part {
+  account: string;
+  quantity: string;
+}
+/** Categories chosen for single entries, over what the rules say: one, or several with what each gets. */
+export type Chosen = Record<number, string | Part[]>;
+export const partsOf = (chosen: Chosen, i: number): Part[] | null => (Array.isArray(chosen[i]) ? (chosen[i] as Part[]) : null);
+/** An entry's category; the first of several. */
+export const accountOf = (p: CsvPreview, chosen: Chosen, i: number): string => {
+  const c = chosen[i];
+  return (Array.isArray(c) ? c[0]?.account : c) ?? p.txns[i]!.postings[categoryOf(p.txns[i]!)]?.account ?? '';
+};
+/** What there is to divide, or null for an entry with a price or several currencies. */
+export function divisible(t: Txn): { commodity: string; quantity: string } | null {
+  const [c, b] = [t.postings[categoryOf(t)], t.postings[bankOf(t)]];
+  const [a, x] = [c?.amount[0], b?.amount[0]];
+  if (!a || !x || c!.amount.length !== 1 || b!.amount.length !== 1 || a.commodity !== x.commodity || a.cost || x.cost) return null;
+  return dec(a.quantity).isZero() ? null : { commodity: a.commodity, quantity: dec(a.quantity).abs().toString() };
+}
 export function isOpen(p: CsvPreview, chosen: Chosen, i: number): boolean {
   const t = p.txns[i]!;
   return categoryOf(t) < 0 ? t.postings.some((x) => isUnknown(x.account)) : isUnknown(accountOf(p, chosen, i));
@@ -56,6 +74,17 @@ export function importedDraft(p: CsvPreview, chosen: Chosen, i: number, balances
     if (!balances) delete x.assertion;
   });
   const at = categoryOf(t);
-  if (at >= 0 && d.postings[at]) d.postings[at]!.account = accountOf(p, chosen, i);
+  const parts = partsOf(chosen, i);
+  if (at >= 0 && d.postings[at]) {
+    const line = d.postings[at]!;
+    line.account = accountOf(p, chosen, i);
+    if (parts) {
+      const { commodity, quantity } = t.postings[at]!.amount[0]!;
+      const style = app.commodities.find((c) => c.symbol === commodity)?.style ?? t.postings[at]!.amount[0]!.style;
+      const write = (x: Part) => toJournalNumber(dec(quantity).isNegative() ? dec(x.quantity).negated().toString() : x.quantity, style);
+      // The bank's own notes on this line stay on the first part.
+      d.postings.splice(at, 1, ...parts.map((x, k) => ({ ...(k ? {} : line), account: x.account, amount: write(x), commodity })));
+    }
+  }
   return d;
 }

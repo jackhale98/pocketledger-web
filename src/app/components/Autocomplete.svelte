@@ -9,6 +9,7 @@
     invalid = false,
     inputmode,
     onpick,
+    onnew,
     settle = false,
     max = 8,
   }: {
@@ -20,6 +21,8 @@
     invalid?: boolean;
     inputmode?: 'text' | 'decimal';
     onpick?: (v: string) => void;
+    /** Leaving the field with something that isn't among the options. */
+    onnew?: (v: string) => void;
     /** Leaving the field on one of the options, typed in full, counts as picking it. */
     settle?: boolean;
     max?: number;
@@ -54,7 +57,9 @@
   function leave() {
     setTimeout(() => (open = false), 120);
     const v = value.trim();
-    if (settle && v && v !== picked && options.includes(v)) pick(v);
+    if (!settle || !v || v === picked) return;
+    if (options.includes(v)) pick(v);
+    else if (onnew) onnew((picked = v));
   }
   function pick(v: string) {
     picked = v;

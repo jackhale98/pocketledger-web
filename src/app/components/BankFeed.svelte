@@ -13,13 +13,14 @@
   import { toasts } from '../state/toast.svelte';
   import { ui } from '../state/ui.svelte';
   import { toJournalNumber } from '../lib/amounts';
-  import { accountOf, categoryOf, importedDraft, type Chosen } from '../lib/imported';
+  import { accountOf, categoryOf, importedDraft, partsOf, type Chosen } from '../lib/imported';
   import { plainDescription } from '../lib/names';
   import { humanDate } from '../lib/periods';
   import { styleOf } from '../lib/primary';
   import BankConnect from './BankConnect.svelte';
   import ErrorPanel from './ErrorPanel.svelte';
   import ImportRows from './ImportRows.svelte';
+  import RuleIdeas from './RuleIdeas.svelte';
   import Money from './Money.svelte';
 
   let connecting = $state(false);
@@ -101,7 +102,7 @@
   const items = $derived(
     (read?.preview.txns ?? []).map((t, i) => {
       const a = t.postings[idOf(t).at]!;
-      return { account: a.account, commodity: a.amount[0]?.commodity ?? '', quantity: a.amount[0]?.quantity ?? '0', date: t.date, on: read!.rows[i]!.entry.on, category: categoryOf(t) < 0 ? null : accountOf(read!.preview, chosen, i) };
+      return { account: a.account, commodity: a.amount[0]?.commodity ?? '', quantity: a.amount[0]?.quantity ?? '0', date: t.date, on: read!.rows[i]!.entry.on, category: categoryOf(t) < 0 || partsOf(chosen, i) ? null : accountOf(read!.preview, chosen, i) };
     }),
   );
   const given = $derived(new Set(bank.kept?.data?.accounts.flatMap((a) => a.entries.map((e) => e.id))));
@@ -180,6 +181,7 @@
   const adding = $derived(show.filter((i) => selected.has(i)));
   const matching = $derived(matches.filter(([i]) => !unmatched.has(read!.keys[i]!)));
   const starting = $derived(openings.filter((o) => !noOpening.has(o.account)));
+  const onlyRules = $derived(rules !== bank.rules && !adding.length && !matching.length && !starting.length);
 
   async function addAll() {
     error = null;
@@ -190,7 +192,9 @@
       const adds: FeedPlan['adds'] = adding.map((i) => {
         const t = preview!.txns[i]!;
         let d = importedDraft(preview!, chosen, i);
-        const at = [idOf(t).at];
+        const bankAt = idOf(t).at;
+        // Lines divided between categories may have pushed the bank's own further down.
+        const at = [bankAt + (categoryOf(t) >= 0 && categoryOf(t) < bankAt ? (partsOf(chosen, i)?.length ?? 1) - 1 : 0)];
         const other = pairs.get(i);
         if (other != null) {
           const k = categoryOf(t);
@@ -209,10 +213,10 @@
       const files = planFeed(base, app.vault!.rootFile, { adds, links, onStatement: app.onStatement });
       if (rules !== base[FEED_RULES]) files[FEED_RULES] = rules;
       // Counted now: once saved, nothing is waiting any more.
-      const [n, m] = [adding.length, matching.length];
-      await app.commitFiles(files, n ? `add ${n} from the bank` : m ? `match ${m} with the bank` : 'add opening balances', { base });
+      const [n, m, only] = [adding.length, matching.length, onlyRules];
+      await app.commitFiles(files, n ? `add ${n} from the bank` : m ? `match ${m} with the bank` : only ? 'rules for bank entries' : 'add opening balances', { base });
       added = [];
-      toasts.show([n && `Added ${n}`, m && `${n ? 'matched' : 'Matched'} ${m}`, !n && !m && 'Added the opening balance'].filter(Boolean).join(', '), { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
+      toasts.show([n && `Added ${n}`, m && `${n ? 'matched' : 'Matched'} ${m}`, !n && !m && (only ? 'Saved the rules' : 'Added the opening balance')].filter(Boolean).join(', '), { tone: 'ok', action: { label: 'Undo', run: app.undoLast()! } });
     } catch (e) {
       error = e instanceof SaveError ? e : new SaveError([{ kind: 'internal', message: (e as Error).message }]);
     } finally {
@@ -239,7 +243,7 @@
     const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     return d.toDateString() === new Date().toDateString() ? `at ${time}` : `on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${time}`;
   };
-  const what = $derived([adding.length && `Add ${adding.length}`, matching.length && `${adding.length ? 'match' : 'Match'} ${matching.length}`].filter(Boolean).join(' and ') || (starting.length ? 'Add opening balance' : 'Add'));
+  const what = $derived([adding.length && `Add ${adding.length}`, matching.length && `${adding.length ? 'match' : 'Match'} ${matching.length}`].filter(Boolean).join(' and ') || (starting.length ? 'Add opening balance' : onlyRules ? 'Save the rules' : 'Add'));
 </script>
 
 <section aria-labelledby="bank-h">
@@ -270,6 +274,7 @@
           {#snippet aside(i)}, {app.short(items[i]!.account)}{/snippet}
           {#snippet more(i, close)}<button class="link" type="button" onclick={() => neverAdd(i, close)}>Never add this one</button>{/snippet}
         </ImportRows>
+        <RuleIdeas preview={read.preview} {chosen} {rules} file={FEED_RULES} field="description" onrules={(made) => (added = [...added, ...made])} />
       {/if}
 
       {#if matches.length}
@@ -303,7 +308,7 @@
 
       {#if error}<ErrorPanel title="hledger rejected this; nothing was added" errors={error.errors} />{/if}
       {#if waiting}
-        <p class="finish"><button class="btn primary" type="button" onclick={addAll} disabled={saving || !current || app.readOnly || !(adding.length || matching.length || starting.length)}>{what}</button></p>
+        <p class="finish"><button class="btn primary" type="button" onclick={addAll} disabled={saving || !current || app.readOnly || !(adding.length || matching.length || starting.length || onlyRules)}>{what}</button></p>
       {:else if !bank.rows.length && !bank.busy}<p>Nothing new.</p>{/if}
 
       {#if standing.length}
