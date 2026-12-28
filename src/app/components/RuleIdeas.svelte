@@ -67,7 +67,7 @@
     onrules(ticked.map((r) => ({ pattern: r.pattern, posting: posting(r), account: r.category })));
     looking = asText = false;
   }
-  const seen = (r: RuleIdea) => [r.here && `${r.here} here`, r.before && `${r.before} before`].filter(Boolean).join(', ');
+  const seen = (r: RuleIdea) => [r.here && `${r.here} here`, r.before && `${r.before}${r.of > r.before ? ` of ${r.of}` : ''} before`].filter(Boolean).join(', ');
 </script>
 
 {#snippet list(ideas: RuleIdea[])}

@@ -680,8 +680,9 @@ comes from.
   knowing only the ones before, and stays quiet below the certainty at which nine in ten were
   right. *Settings* shows the result, and turns it off.
 - **Rules.** The categories chosen for a statement become rules on offer, with the text they look
-  for and how often it was seen. A rule is offered only if it would have caught nothing that went
-  elsewhere, here or in past entries. Till numbers, dates, towns and streets are left out; what is
+  for and how often it was seen. A rule is offered only if it catches nothing here that went elsewhere, and
+  at most one in ten past entries that did, which it then says ("19 of 20 before"). Rules found
+  in past entries alone never went anywhere else. Till numbers, dates, towns and streets are left out; what is
   left is the bank's exact text. They are plain hledger CSV rules in the same file as before, so
   the command line reads the next statement the same way without any of this.
 - **Whose statement it is.** A new file's `account1` is the account where entries like most of

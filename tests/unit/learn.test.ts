@@ -142,6 +142,12 @@ describe('rules worth having', () => {
     expect(ideas([['Tea Bar', 'expenses:dining']], [['TEA BAR SUPPLY CO', 'expenses:household']])).toEqual([]);
     expect(ideas([['Target', 'expenses:clothes'], ['Target', 'expenses:household']])).toEqual([]);
   });
+  it('says so when a few went elsewhere, and then does not call it a habit', () => {
+    const most = [...times(19, ex('Hardware Barn', 'expenses:household')), ex('Hardware Barn 12', 'expenses:gifts')];
+    expect(ruleIdeas([{ text: 'HARDWARE BARN', category: 'expenses:household' }], [], most)).toEqual([{ pattern: 'HARDWARE BARN', category: 'expenses:household', here: 1, before: 19, of: 20 }]);
+    expect(pastIdeas(most, covers(''))).toEqual([]);
+    expect(ruleIdeas([{ text: 'HARDWARE BARN', category: 'expenses:household' }], [], most.slice(12))).toEqual([]); // 7 of 8
+  });
   it('one rule for a name written shorter and longer', () => {
     expect(ideas([['Noodle House Downtown', 'expenses:dining'], ['NOODLE HOUSE', 'expenses:dining']])).toEqual([['NOODLE HOUSE', 'expenses:dining', 2, 0]]);
   });

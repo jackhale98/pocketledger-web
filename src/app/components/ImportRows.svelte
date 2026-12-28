@@ -1,7 +1,7 @@
 <script lang="ts">
   // Entries a bank reported, as hledger read them: tick the ones to add, and put each in a
   // category, once or always (which adds a rule). Entries like ones in the journal come with a suggestion.
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import type { CsvPreview } from '$lib/contracts/engine';
   import { dec } from '$lib/engine/decimal';
   import { likelyPattern } from '$lib/journal/csv-rules';
@@ -86,6 +86,8 @@
   const rest = $derived(whole ? typed.reduce((left, p) => (p.quantity == null ? left : left.minus(dec(p.quantity))), dec(whole.quantity)) : dec(0));
   const splitReady = $derived(parts.every((p) => p.account.trim()) && typed.every((p) => p.quantity != null && dec(p.quantity).greaterThan(0) && (!p.commodity || p.commodity === whole?.commodity)) && rest.greaterThan(0));
   const money = (quantity: string) => [{ commodity: whole!.commodity, quantity, style: styleOf(whole!.commodity) }];
+  /** At once: a moment later, someone may be typing in another field. */
+  const goTo = (id: string) => void tick().then(() => document.getElementById(id)?.focus());
   function edit(i: number) {
     if (editing === i) return void (editing = null);
     const now = accountOf(preview, chosen, i);
@@ -94,11 +96,11 @@
     always = true;
     editing = i;
     parts = partsOf(chosen, i)?.map((p) => ({ account: p.account, amount: toJournalNumber(p.quantity, styleOf(divisible(preview.txns[i]!)!.commodity)) })) ?? [];
-    setTimeout(() => document.getElementById(parts.length ? `${uid}-part-0` : `${uid}-cat`)?.focus(), 30);
+    goTo(parts.length ? `${uid}-part-0` : `${uid}-cat`);
   }
   function split() {
     parts = [{ account: category.trim(), amount: '' }, { account: '', amount: '' }];
-    setTimeout(() => document.getElementById(category.trim() ? `${uid}-amount-0` : `${uid}-part-0`)?.focus(), 30);
+    goTo(category.trim() ? `${uid}-amount-0` : `${uid}-part-0`);
   }
   function setCategory() {
     const i = editing;

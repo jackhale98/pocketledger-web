@@ -14,6 +14,8 @@ export interface RuleIdea {
   here: number;
   /** and how many past ones, all but a few of which went there. */
   before: number;
+  /** All past entries it would have caught: more than `before` when a few went elsewhere. */
+  of: number;
 }
 
 /** As hledger matches: capitals or not. */
@@ -87,7 +89,7 @@ export function ruleIdeas(decided: Decided[], given: Decided[], past: Example[])
       const before = past.filter((x) => has(x.text, pattern));
       const same = before.filter((x) => x.category === d.category).length;
       if (before.length && same < 0.9 * before.length) continue;
-      const idea = { pattern, category: d.category, here: decided.filter((x) => has(x.text, pattern)).length, before: same };
+      const idea = { pattern, category: d.category, here: decided.filter((x) => has(x.text, pattern)).length, before: same, of: before.length };
       // A shorter text that covers an earlier one takes its place.
       for (let i = out.length - 1; i >= 0; i--) if (out[i]!.category === d.category && has(out[i]!.pattern, pattern)) out.splice(i, 1);
       out.push(idea);
@@ -137,6 +139,6 @@ export function pastIdeas(past: Example[], covered: (text: string) => boolean, l
   const often = [...seen.values()].filter((g) => g.length >= least && g.every((e) => e.category === g[0]!.category) && !covered(g[g.length - 1]!.text));
   return ruleIdeas(often.map((g) => g[g.length - 1]!), [], past)
     .map((r) => ({ ...r, here: 0 }))
-    .filter((r) => r.before >= least)
+    .filter((r) => r.before >= least && r.of === r.before)
     .sort((a, b) => b.before - a.before);
 }
